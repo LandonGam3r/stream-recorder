@@ -99,7 +99,7 @@ To report a problem, see [SECURITY.md](../SECURITY.md).
 
 ## Update check
 
-Once a day the dashboard asks GitHub's public API for the newest release of the project (`UPDATE_CHECK`, can be switched off). That request carries no information about you or your setup beyond what any web request does (your server's address). There is no other contact with the project and no usage counting.
+Once a day the dashboard asks GitHub's public API for the newest release of the project (`UPDATE_CHECK`, can be switched off). That request carries no information about you or your setup beyond what any web request does (your server's address). Opening **Guides** fetches the guide you pick from GitHub (raw.githubusercontent.com) in the same way, only when you open it. There is no other contact with the project and no usage counting.
 
 ## Things to keep up to date
 

@@ -130,6 +130,11 @@ try {
     $check($c === 400, 'search in an odd streamer: refused');
     [$c] = $act('/?streamers=1', ['op' => 'add', 'channel' => 'https://evil.example/../x']);
     $check($c === 400, 'add streamer: a link to another site is refused');
+    [$c, , $b] = req($port, 'GET', '/?guide=list', [], null, $cookie);
+    $check($c === 200 && strpos($b, '"name":"platforms"') !== false, 'guides: list');
+    foreach (['../config', 'x', 'readme.md'] as $n) { [$c] = req($port, 'GET', '/?guide=' . rawurlencode($n), [], null, $cookie); $check($c === 404, "guide '$n' refused"); }
+    [$c] = req($port, 'GET', '/?guide=list');
+    $check($c === 404, 'guides: not without logging in');
     [$c] = req($port, 'POST', '/?lookup=1', ['Content-Type: application/json'], json_encode(['name' => 'abc']), $cookie);
     $check($c === 403, 'name lookup: needs the action token');
     foreach (['../x', 'a b', 'https://evil.example/x', ''] as $n) {

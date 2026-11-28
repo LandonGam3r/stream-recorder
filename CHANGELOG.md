@@ -26,6 +26,7 @@ The biggest update so far: more platforms, everything searchable, and much more 
   - **Ask Claude** about a stream in its text view.
   - **Live check-ins:** every 30 minutes a few sentences on a live stream, from the chat.
   - **Weekly digest** of last week's streams, every Monday.
+- **Guides** in the header: the documentation, readable inside the dashboard (fetched from GitHub for your version, kept a day).
 - **Setup check** in the header: PHP, cron, `exec()`, ffmpeg, GD and font, `REC_KEY`, HTTPS and the optional parts, with the exact cron line for your folders.
 - **First-run page:** before the recorder has run, the dashboard shows the cron line to add, with a new random `REC_KEY` made in your browser.
 - **Update notice:** once a day the dashboard asks GitHub whether a newer release is out (`UPDATE_CHECK`), and warns when the dashboard and recorder folders are at different versions.

@@ -14,6 +14,7 @@ Open the dashboard's address and paste the key from `secret/dashboard_key.txt` (
 The header stays at the top while you scroll. At the bottom of the page, the ↑ button next to the footer brings you back up.
 
 - **Log out** ends the login in this browser. **Log out everywhere** ends every login, on all devices.
+- **Guides** opens these guides inside the dashboard: pick one at the top; links between them work. They're fetched from GitHub for your version and kept on the server for a day (no internet from the server: read them on GitHub).
 - **Setup check** shows, in one list, what the cron job's PHP has (version, `exec()`, ffmpeg, GD and a font), whether `REC_KEY` is set, whether the cron job runs, and which optional parts (Twitch login, YouTube, Claude) are set up. Anything that needs doing says how, and the exact cron line for your folders is at the bottom.
 - **Notices** under the header:
   - **Key copy:** a reminder to delete the plain-text key copy once you've saved the key (button included).

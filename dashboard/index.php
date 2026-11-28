@@ -286,7 +286,7 @@ function login_page(string $error = '', int $code = 200): void
 }
 
 if (!$authed) {
-    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'search', 'bookmarks', 'aiextra']));
+    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'guide', 'search', 'bookmarks', 'aiextra']));
     if (isset($_GET['api']) || isset($_GET['io'])) { // the open dashboard noticed it's logged out: reload shows the login form
         http_response_code(401);
         header('Content-Type: application/json');
@@ -1650,6 +1650,52 @@ if (isset($_GET['footage'])) {
     exit;
 }
 
+// ---------------------------------------------------------------- guides: the project's documentation, read in the dashboard
+/** Guide name => [title, path in the repository]. Only these are ever fetched. */
+const GUIDES = [
+    'readme' => ['Overview', 'README.md'], 'dashboard' => ['Using the dashboard', 'docs/dashboard.md'],
+    'platforms' => ['Kick and YouTube Live', 'docs/platforms.md'], 'install-webserver' => ['Install on a web server', 'docs/install-webserver.md'],
+    'install-local' => ['Install on your computer', 'docs/install-local.md'], 'docker' => ['Docker', 'docker/README.md'],
+    'configuration' => ['Configuration', 'docs/configuration.md'], 'twitch-token' => ['Twitch login (ad-free)', 'docs/twitch-token.md'],
+    'youtube' => ['YouTube upload', 'docs/youtube.md'], 'ai-summary' => ['AI summaries and extras', 'docs/ai-summary.md'],
+    'pc-scan' => ['PC scan: subtitles and translation', 'docs/pc-scan.md'], 'pc-tools' => ['PC tools', 'pc-tools/README.md'],
+    'how-it-works' => ['How it works', 'docs/how-it-works.md'], 'security' => ['Security', 'docs/security.md'],
+    'troubleshooting' => ['Troubleshooting', 'docs/troubleshooting.md'], 'changelog' => ['What changed', 'CHANGELOG.md'],
+];
+if (isset($_GET['guide'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $name = (string)$_GET['guide'];
+    $repo = preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', UPDATE_REPO) ? UPDATE_REPO : 'LandonGam3r/stream-recorder';
+    $list = array_map(function ($k, $g) { return ['name' => $k, 'title' => $g[0], 'path' => $g[1]]; }, array_keys(GUIDES), GUIDES);
+    if ($name === 'list') { echo json_encode(['ok' => true, 'guides' => $list]); exit; }
+    if (!isset(GUIDES[$name])) { http_response_code(404); echo json_encode(['error' => 'No such guide.']); exit; }
+    // The guides of this dashboard's version (its release tag), else the newest ones; kept a day on the server.
+    $dir = REC_DIR . '/recordings/.guides/' . DASHBOARD_VERSION;
+    $file = "$dir/$name.json";
+    $c = read_json($file);
+    if (!$c || time() - (int)($c['at'] ?? 0) > 86400) {
+        @set_time_limit(30);
+        foreach (['v' . DASHBOARD_VERSION, 'main'] as $ref) {
+            $ch = curl_init("https://raw.githubusercontent.com/$repo/$ref/" . GUIDES[$name][1]);
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+                CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ['User-Agent: Stream-Recorder-guides']]);
+            $body = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            curl_close($ch);
+            if ($code === 200 && is_string($body) && $body !== '' && strlen($body) < 2000000) {
+                $c = ['at' => time(), 'ref' => $ref, 'text' => $body];
+                @mkdir($dir, 0755, true);
+                @file_put_contents($file, json_encode($c));
+                break;
+            }
+        }
+    }
+    if (empty($c['text'])) { http_response_code(502); echo json_encode(['error' => 'Could not fetch the guide from GitHub (no internet from the server?). The guides are also on github.com/' . $repo . '.']); exit; }
+    echo json_encode(['ok' => true, 'name' => $name, 'title' => GUIDES[$name][0], 'path' => GUIDES[$name][1], 'text' => $c['text'],
+        'raw' => "https://raw.githubusercontent.com/$repo/{$c['ref']}/", 'web' => "https://github.com/$repo/blob/{$c['ref']}/", 'guides' => $list], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // ---------------------------------------------------------------- where does a bare name exist (Twitch / Kick / YouTube)?
 if (isset($_GET['lookup'])) {
     $in = check_action_request();
@@ -1959,6 +2005,16 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .empty.pad { padding: 16px; }
   .streamers-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 26px 0 12px; }
   .streamers-head h2 { margin: 0; font-size: 16px; }
+  .rbox.guides { width: min(1000px, 100%); }
+  .rbox.guides .rhead select { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 13px; }
+  .md.doc h2 { font-size: 22px; margin: 4px 0 10px; } .md.doc h3 { font-size: 18px; margin: 22px 0 8px; } .md.doc h4 { font-size: 15px; margin: 16px 0 6px; }
+  .md.doc code { background: rgba(255,255,255,.07); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .md.doc .docpre { background: #0b0c10; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font-size: 13px; white-space: pre; }
+  .md.doc .docscroll { overflow-x: auto; margin: 8px 0 14px; }
+  .md.doc .doctable { border-collapse: collapse; font-size: 13.5px; }
+  .md.doc .doctable th, .md.doc .doctable td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+  .md.doc blockquote { border-left: 3px solid var(--accent, #8f7cff); margin: 8px 0; padding: 2px 12px; color: var(--muted); }
+  .md.doc a { color: #b3a6ff; }
   .rbox.pick { max-width: 520px; height: auto; align-self: flex-start; margin-top: 8vh; }
   .pick-row { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .pick-row .act { min-width: 90px; }
@@ -2122,7 +2178,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     <span class="chip" id="hToken"></span>
     <span class="chip" id="hCron"></span>
     <span class="updated" id="updated">Loading…</span>
-    <span class="logout"><button class="act" id="setupBtn" title="What works, what's missing, and the cron line">Setup check</button><button class="act" id="logoutBtn" title="Log out in this browser">Log out</button><button class="act" id="logoutAllBtn" title="End every login, on all your devices and browsers">Log out everywhere</button></span>
+    <span class="logout"><button class="act" id="guideBtn" title="The guides: setting up, using the dashboard, Kick and YouTube, AI, troubleshooting">Guides</button><button class="act" id="setupBtn" title="What works, what's missing, and the cron line">Setup check</button><button class="act" id="logoutBtn" title="Log out in this browser">Log out</button><button class="act" id="logoutAllBtn" title="End every login, on all your devices and browsers">Log out everywhere</button></span>
   </div>
 </header>
 <main>
@@ -3125,6 +3181,132 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov); x.focus();
   }
   $('#setupBtn').onclick = () => { if (lastData) openSetup(lastData); };
+
+  // ---- Guides: the project's docs, read here (fetched from GitHub for this version, kept a day)
+  /** Markdown of the docs as page elements (never as HTML): headings, lists, tables, code, links. */
+  function docRender(md, ctx) {
+    const box = el('div', 'md doc');
+    const slug = t => t.toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-');
+    const inline = (parent, s) => {
+      const re = /(`[^`]+`|!\[[^\]]*\]\([^)\s]+\)|\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|<b>[^<]*<\/b>)/g;
+      let last = 0, m;
+      while ((m = re.exec(s))) {
+        if (m.index > last) parent.append(s.slice(last, m.index));
+        const t = m[0];
+        if (t[0] === '`') parent.append(el('code', null, t.slice(1, -1)));
+        else if (t.startsWith('**')) parent.append(el('b', null, t.slice(2, -2)));
+        else if (t.startsWith('<b>')) parent.append(el('b', null, t.slice(3, -4)));
+        else if (t[0] === '*') parent.append(el('i', null, t.slice(1, -1)));
+        else {
+          const img = t[0] === '!', mm = /^!?\[([^\]]*)\]\(([^)\s]+)\)$/.exec(t);
+          const a = el('a', null, img ? '🖼 ' + (mm[1] || 'picture') : null);
+          if (!img) inline(a, mm[1]);
+          ctx.link(a, mm[2], img);
+          parent.append(a);
+        }
+        last = re.lastIndex;
+      }
+      if (last < s.length) parent.append(s.slice(last));
+    };
+    const lines = String(md).replace(/<!--[\s\S]*?-->/g, '').split('\n');
+    let i = 0, lists = [];
+    const endLists = () => { lists = []; };
+    while (i < lines.length) {
+      const line = lines[i].replace(/\s+$/, '');
+      let m;
+      if (/^```/.test(line)) {
+        endLists();
+        const code = []; i++;
+        while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
+        i++;
+        box.append(el('pre', 'docpre', code.join('\n')));
+        continue;
+      }
+      if (!line.trim()) { endLists(); i++; continue; }
+      if (/^\s*<\/?(p|h1|img|a|div|br)\b/i.test(line)) {   // the README's centred HTML header: keep only its text
+        const t = line.replace(/<[^>]*>/g, '').trim(); if (t) { const p = el('p'); inline(p, t); box.append(p); }
+        i++; continue;
+      }
+      if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) {
+        endLists();
+        const h = el(['h2', 'h3', 'h4', 'h4'][m[1].length - 1]); h.id = 'g-' + slug(m[2]); inline(h, m[2]); box.append(h); i++; continue;
+      }
+      if (/^\|/.test(line)) {
+        endLists();
+        const rows = [];
+        while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
+        const t = el('table', 'doctable');
+        rows.filter(r => !/^\|[\s:|-]+\|?\s*$/.test(r)).forEach((r, n) => {
+          const tr = el('tr');
+          r.replace(/^\||\|\s*$/g, '').split(/(?<!\\)\|/).forEach(cell => { const c = el(n === 0 ? 'th' : 'td'); inline(c, cell.trim().replace(/\\\|/g, '|')); tr.append(c); });
+          t.append(tr);
+        });
+        const wrap = el('div', 'docscroll'); wrap.append(t); box.append(wrap); continue;
+      }
+      if ((m = /^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(line))) {
+        const depth = Math.floor(m[1].length / 2), ordered = /\d/.test(m[2]);
+        while (lists.length > depth + 1) lists.pop();
+        if (lists.length < depth + 1) {
+          const l = el(ordered ? 'ol' : 'ul');
+          if (lists.length) { const lis = lists[lists.length - 1].children; (lis[lis.length - 1] || lists[lists.length - 1]).append(l); } else box.append(l);
+          lists.push(l);
+        }
+        const li = el('li'); inline(li, m[3]); lists[lists.length - 1].append(li); i++; continue;
+      }
+      if ((m = /^>\s?(.*)$/.exec(line))) { endLists(); const q = el('blockquote'); inline(q, m[1]); box.append(q); i++; continue; }
+      if (lists.length && /^\s{2,}\S/.test(lines[i])) {   // continuation of a list item
+        const l = lists[lists.length - 1], li = l.lastElementChild; if (li) { li.append(' '); inline(li, line.trim()); } i++; continue;
+      }
+      endLists();
+      const p = el('p'); inline(p, line.trim()); box.append(p); i++;
+    }
+    return box;
+  }
+  async function openGuides(start) {
+    const ov = el('div', 'reader'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const box = el('div', 'rbox guides'), head = el('div', 'rhead');
+    const sel = el('select'); sel.title = 'Choose a guide';
+    const gh = el('a', 'act', 'On GitHub'); gh.target = '_blank'; gh.rel = 'noopener';
+    const x = el('button', 'act', '✕ Close');
+    const title = el('span', 'rtitle', 'Guides');
+    head.append(title, sel, gh, x);
+    const body = el('div', 'rbody');
+    box.append(head, body); ov.append(box);
+    const close = () => { ov.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    x.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); });
+    document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov);
+    let guides = [];
+    const byPath = p => guides.find(g => g.path === p);
+    const show = async (name, anchor) => {
+      body.replaceChildren(el('p', 'muted', 'Loading…'));
+      try {
+        const r = await fetch('?guide=' + encodeURIComponent(name), { credentials: 'same-origin' });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+        guides = j.guides;
+        if (!sel.options.length) guides.forEach(g => sel.append(Object.assign(el('option', null, g.title), { value: g.name })));
+        sel.value = name;
+        gh.href = j.web + j.path;
+        const dir = j.path.includes('/') ? j.path.slice(0, j.path.lastIndexOf('/') + 1) : '';
+        const resolve = rel => { const parts = (dir + rel).split('/'), out = []; parts.forEach(p => { if (p === '..') out.pop(); else if (p !== '.') out.push(p); }); return out.join('/'); };
+        const ctx = { link(a, href, img) {
+          if (/^https?:\/\//.test(href)) { a.href = href; a.target = '_blank'; a.rel = 'noopener'; return; }
+          if (href[0] === '#') { a.href = '#'; a.onclick = e => { e.preventDefault(); const t = body.querySelector('#g-' + CSS.escape(href.slice(1))); if (t) t.scrollIntoView({ behavior: 'smooth' }); }; return; }
+          const [p, hash] = href.split('#'), full = resolve(p), g = byPath(full);
+          if (g && !img) { a.href = '#'; a.onclick = e => { e.preventDefault(); show(g.name, hash); }; return; }
+          a.href = (img ? j.raw : j.web) + full + (hash ? '#' + hash : ''); a.target = '_blank'; a.rel = 'noopener';
+        } };
+        body.replaceChildren(docRender(j.text, ctx));
+        body.scrollTop = 0;
+        if (anchor) { const t = body.querySelector('#g-' + CSS.escape(anchor)); if (t) t.scrollIntoView(); }
+      } catch (e) { body.replaceChildren(el('p', 'del-err', e.message)); }
+    };
+    sel.onchange = () => show(sel.value);
+    show(start || 'readme');
+    x.focus();
+  }
+  $('#guideBtn').onclick = () => openGuides();
 
   function renderScanAsks(data) {
     const box = $('#scanAsks'); box.replaceChildren();
