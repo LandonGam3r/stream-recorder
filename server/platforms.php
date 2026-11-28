@@ -221,13 +221,7 @@ function kick_chat_connect(int $chatroom): ?array
     $id = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex(random_bytes(16)), 4));
     $hdr = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: ' . PLATFORM_UA, 'Origin: https://kick.com', 'Referer: https://kick.com/'];
     $code = 0;
-    $desc = null;
-    foreach ([['centrifugo', 'pusher'], [['provider' => 'centrifugo'], ['provider' => 'pusher']]] as $accepted) {
-        $body = http_request(platform_url('https://web.kick.com/api/v1/realtime/connection'),
-            json_encode(['client' => ['id' => $id, 'type' => 'web'], 'capabilities' => ['accepted_providers' => $accepted]]), $hdr, 10, $code);
-        $desc = json_decode((string)$body, true)['data']['connections'][0] ?? null;
-        if (is_array($desc)) break;
-    }
+    $desc = kick_realtime_descriptor($id, $code);
     $provider = is_array($desc) ? (string)($desc['provider'] ?? '') : '';
     if ($provider === 'centrifugo') {
         $url = (string)($desc['credentials']['url'] ?? '');
@@ -253,6 +247,19 @@ function kick_chat_connect(int $chatroom): ?array
     $chat['proto'] = 'pusher';
     $chat['room'] = $chatroom;
     return $chat;
+}
+
+/** Which realtime service Kick hands out (['provider', 'credentials']), or null. Kick has taken both forms of the question. */
+function kick_realtime_descriptor(string $id, int &$code = 0): ?array
+{
+    $hdr = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: ' . PLATFORM_UA, 'Origin: https://kick.com', 'Referer: https://kick.com/'];
+    foreach ([[['provider' => 'centrifugo'], ['provider' => 'pusher']], ['centrifugo', 'pusher']] as $accepted) {
+        $body = http_request(platform_url('https://web.kick.com/api/v1/realtime/connection'),
+            json_encode(['client' => ['id' => $id, 'type' => 'web'], 'capabilities' => ['accepted_providers' => $accepted]]), $hdr, 10, $code);
+        $desc = json_decode((string)$body, true)['data']['connections'][0] ?? null;
+        if (is_array($desc)) return $desc;
+    }
+    return null;
 }
 
 /** Centrifugo frames from Kick: replies, pings ({}) and chat publications, one JSON per line. */
@@ -543,9 +550,17 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     $cache = (defined('RECORDINGS_DIR') ? RECORDINGS_DIR : sys_get_temp_dir()) . '/.ytdlp_hls.json';
     $c = json_decode((string)@file_get_contents($cache), true) ?: [];
     if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url'])) return $c[$videoId]['url'];
-    if (!empty($c[$videoId]['failed']) && $c[$videoId]['failed'] > time() - 300) return null;   // don't retry every few seconds
+    if (!empty($c[$videoId]['failed']) && $c[$videoId]['failed'] > time() - 300) {   // don't retry every few seconds
+        $GLOBALS['ytdlpProblem'] = 'yt-dlp failed a moment ago (' . ($c[$videoId]['why'] ?? '?') . ') - trying again in a few minutes';
+        return null;
+    }
     $bin = dirname($yt);
-    $cmd = 'PATH=' . escapeshellarg("$bin:/usr/local/bin:/usr/bin:/bin") . ' HOME=' . escapeshellarg(sys_get_temp_dir())
+    // yt-dlp_linux unpacks itself into a temporary folder and runs from there. Shared hosts often forbid running
+    // programs from /tmp ("failed to map segment from shared object"), so give it a folder of its own.
+    $tmp = "$bin/.tmp";
+    if (!is_dir($tmp)) @mkdir($tmp, 0700, true);
+    $cmd = 'PATH=' . escapeshellarg("$bin:/usr/local/bin:/usr/bin:/bin") . ' HOME=' . escapeshellarg($tmp)
+        . ' TMPDIR=' . escapeshellarg($tmp) . ' XDG_CACHE_HOME=' . escapeshellarg($tmp)
         . (@is_executable('/usr/bin/timeout') ? ' /usr/bin/timeout 90 ' : ' ') . escapeshellarg($yt)
         . ' --no-warnings --no-config --no-cache-dir -g -f ' . escapeshellarg('best[protocol^=m3u8]/best')
         . ' ' . escapeshellarg("https://www.youtube.com/watch?v=$videoId") . ' 2>&1';
@@ -558,7 +573,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     if ($rc !== 0 || $url === '') {
         $GLOBALS['ytdlpProblem'] = 'yt-dlp failed: ' . clean_text(mb_substr(implode(' ', array_slice($out, -2)), 0, 300));
         if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg($GLOBALS['ytdlpProblem']);
-        $c[$videoId] = ['failed' => time()];
+        $c[$videoId] = ['failed' => time(), 'why' => mb_substr($GLOBALS['ytdlpProblem'], 15, 160)];
         @file_put_contents($cache, json_encode($c));
         return null;
     }
@@ -608,10 +623,8 @@ function platform_access_test(): array
     // Kick chat: which realtime service Kick hands out (Centrifugo since October 2026).
     if (!empty($rows['kick']['ok'])) {
         $code = 0;
-        $body = http_request(platform_url('https://web.kick.com/api/v1/realtime/connection'),
-            json_encode(['client' => ['id' => vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex(random_bytes(16)), 4)), 'type' => 'web'], 'capabilities' => ['accepted_providers' => ['centrifugo', 'pusher']]]),
-            ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: ' . PLATFORM_UA, 'Origin: https://kick.com'], 10, $code);
-        $prov = (string)(json_decode((string)$body, true)['data']['connections'][0]['provider'] ?? '');
+        $desc = kick_realtime_descriptor(vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex(random_bytes(16)), 4)), $code);
+        $prov = (string)($desc['provider'] ?? '');
         $rows['kick']['detail'] .= $prov !== '' ? " Chat: Kick's realtime service answers ($prov)." : ' Chat: Kick\'s realtime service did not answer (' . ($code ? "HTTP $code" : 'no connection') . '), so chat may stay empty.';
         if ($prov === '') $rows['kick']['ok'] = null;
     }
@@ -648,7 +661,7 @@ function platform_access_test(): array
         }
         $c3 = 0;
         $data = $seg ? http_request($seg, null, ['User-Agent: ' . PLATFORM_UA], 20, $c3) : null;
-        $tool = find_ytdlp() ? '' : ' Putting yt-dlp (and deno) in bin/ next to record.php usually solves this - see docs/platforms.md.';
+        $tool = find_ytdlp() ? (!empty($GLOBALS['ytdlpProblem']) ? ' ' . $GLOBALS['ytdlpProblem'] . '.' : '') : ' Putting yt-dlp (and deno) in bin/ next to record.php usually solves this - see docs/platforms.md.';
         if ($master === '') $rows['youtube'] = ['ok' => false, 'detail' => 'YouTube shows the live page (' . $y['display'] . '), but gives this server no video playlist.' . $tool];
         elseif ($data !== null && $c3 === 200 && strlen($data) > 1000) $rows['youtube'] = ['ok' => true, 'detail' => 'YouTube answers this server, down to the live video itself (tested on ' . $y['display'] . ', video via ' . $via . ').'];
         else $rows['youtube'] = ['ok' => false, 'detail' => 'YouTube gives the playlist (' . $y['display'] . ', via ' . $via . ') but refuses the video itself (HTTP ' . ($c3 ?: $c2) . '). Chat still records.' . $tool];

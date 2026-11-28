@@ -41,6 +41,8 @@ The biggest update so far: more platforms, everything searchable, and much more 
 - A conversion that fails because one part can't be read sets that part aside (renamed, not deleted) and converts the rest.
 - Kick and YouTube recordings no longer split into `_part` folders when the site briefly reports the stream offline.
 - No AI summary for a recording with less than a minute of video.
+- yt-dlp gets a temporary folder of its own (shared hosts often don't allow running programs from /tmp).
+- The first live check-in comes ~15 minutes after recording began (not after the stream began).
 - A new `secret/token_setup.txt` is taken in within a minute (it used to wait for the hourly token check).
 - Setup check: a REC_KEY that works is never marked as a problem, and stored keys that the current REC_KEY can't unlock are listed (with an alert).
 - Requests to addresses that come from outside (video links, emote pictures, redirects) are checked so they can never reach your own server or home network, and are capped at 128 MB.

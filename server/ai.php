@@ -552,7 +552,9 @@ function ai_checkins_due(): bool
 {
     foreach (ai_live_recordings() as [, $d, $st]) {
         $list = ai_read("$d/checkins.json");
-        $last = $list ? (int)end($list)['at'] : (int)strtotime((string)($st['started_at'] ?? '')) - AI_CHECKIN_EVERY + 900; // the first after ~15 min
+        // The first one ~15 min after recording began (not after the stream began: joined mid-stream, there's only a few minutes of chat yet).
+        $begin = max((int)strtotime((string)($st['started_at'] ?? '')), (int)($st['recording_since'] ?? $st['video_start'] ?? 0));
+        $last = $list ? (int)end($list)['at'] : $begin - AI_CHECKIN_EVERY + 900;
         if (time() - $last >= AI_CHECKIN_EVERY) return true;
     }
     return false;
@@ -563,7 +565,8 @@ function ai_checkins(): void
     $model = summary_settings(dirname(RECORDINGS_DIR))['model'];
     foreach (ai_live_recordings() as [$ch, $d, $st]) {
         $list = ai_read("$d/checkins.json");
-        $last = $list ? (int)end($list)['at'] : (int)strtotime((string)($st['started_at'] ?? '')) - AI_CHECKIN_EVERY + 900;
+        $begin = max((int)strtotime((string)($st['started_at'] ?? '')), (int)($st['recording_since'] ?? $st['video_start'] ?? 0));
+        $last = $list ? (int)end($list)['at'] : $begin - AI_CHECKIN_EVERY + 900;
         if (time() - $last < AI_CHECKIN_EVERY) continue;
         // Chat of the last 30 minutes (the end of chat.txt is enough).
         $lines = [];

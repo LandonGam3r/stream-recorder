@@ -325,6 +325,7 @@ if (($state['stream_id'] ?? null) !== $stream['id']) {
     $dirName .= $n > 2 ? '_part' . ($n - 1) : '';
     $state = [
         'stream_id'        => $stream['id'],
+        'recording_since'  => time(),
         'display'          => $info['display'],
         'dir'              => $dirName,
         'title'            => $stream['title'] ?? '',

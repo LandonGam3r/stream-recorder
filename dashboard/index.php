@@ -1668,14 +1668,45 @@ if (isset($_GET['guide'])) {
     $repo = preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', UPDATE_REPO) ? UPDATE_REPO : 'LandonGam3r/stream-recorder';
     $list = array_map(function ($k, $g) { return ['name' => $k, 'title' => $g[0], 'path' => $g[1]]; }, array_keys(GUIDES), GUIDES);
     if ($name === 'list') { echo json_encode(['ok' => true, 'guides' => $list]); exit; }
+    // Pictures of the guides (docs/images/...), passed through so the page's own rules (only pictures from here) hold.
+    if ($name === 'img') {
+        $path = (string)($_GET['path'] ?? '');
+        if (!preg_match('#^docs/images/[A-Za-z0-9_-]{1,60}\.(png|jpg|gif|webp)$#', $path, $em)) not_found();
+        $dir = REC_DIR . '/recordings/.guides/' . DASHBOARD_VERSION . '/img';
+        $file = $dir . '/' . basename($path);
+        if (!is_file($file) || time() - filemtime($file) > 86400) {
+            @set_time_limit(30);
+            foreach (['v' . DASHBOARD_VERSION, 'main', 'v2'] as $ref) {
+                $ch = curl_init("https://raw.githubusercontent.com/$repo/$ref/$path");
+                curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+                    CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ['User-Agent: Stream-Recorder-guides']]);
+                $body = curl_exec($ch);
+                $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                curl_close($ch);
+                if ($code === 200 && is_string($body) && strlen($body) > 100 && strlen($body) < 5000000 && @getimagesizefromstring($body)) {
+                    @mkdir($dir, 0755, true);
+                    @file_put_contents($file, $body);
+                    break;
+                }
+            }
+        }
+        if (!is_file($file)) not_found();
+        header('Content-Type: image/' . ($em[1] === 'jpg' ? 'jpeg' : $em[1]));
+        header('Cache-Control: private, max-age=86400');
+        header('X-Content-Type-Options: nosniff');
+        readfile($file);
+        exit;
+    }
     if (!isset(GUIDES[$name])) { http_response_code(404); echo json_encode(['error' => 'No such guide.']); exit; }
+    // Errors are answered with 200: Cloudflare replaces 5xx answers with its own page.
     // The guides of this dashboard's version (its release tag), else the newest ones; kept a day on the server.
     $dir = REC_DIR . '/recordings/.guides/' . DASHBOARD_VERSION;
     $file = "$dir/$name.json";
     $c = read_json($file);
     if (!$c || time() - (int)($c['at'] ?? 0) > 86400) {
         @set_time_limit(30);
-        foreach (['v' . DASHBOARD_VERSION, 'main'] as $ref) {
+        // The release tag; before it exists (or for a guide that's new), main, then the v2 development branch.
+        foreach (['v' . DASHBOARD_VERSION, 'main', 'v2'] as $ref) {
             $ch = curl_init("https://raw.githubusercontent.com/$repo/$ref/" . GUIDES[$name][1]);
             curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
                 CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ['User-Agent: Stream-Recorder-guides']]);
@@ -1690,7 +1721,7 @@ if (isset($_GET['guide'])) {
             }
         }
     }
-    if (empty($c['text'])) { http_response_code(502); echo json_encode(['error' => 'Could not fetch the guide from GitHub (no internet from the server?). The guides are also on github.com/' . $repo . '.']); exit; }
+    if (empty($c['text'])) { echo json_encode(['error' => 'Could not fetch the guide from GitHub (no internet from the server?). The guides are also on github.com/' . $repo . '.']); exit; }
     echo json_encode(['ok' => true, 'name' => $name, 'title' => GUIDES[$name][0], 'path' => GUIDES[$name][1], 'text' => $c['text'],
         'raw' => "https://raw.githubusercontent.com/$repo/{$c['ref']}/", 'web' => "https://github.com/$repo/blob/{$c['ref']}/", 'guides' => $list], JSON_UNESCAPED_UNICODE);
     exit;
@@ -2002,6 +2033,8 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .io-table table { width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
   .io-table th { text-align: right; color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
   .io-table th:first-child { text-align: left; }
+  .io-table td.r { width: auto; }
+  .io-table td:first-child, .io-table th:first-child { white-space: nowrap; width: 70px; }
   .empty.pad { padding: 16px; }
   .streamers-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 26px 0 12px; }
   .streamers-head h2 { margin: 0; font-size: 16px; }
@@ -2015,6 +2048,9 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .md.doc .doctable th, .md.doc .doctable td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
   .md.doc blockquote { border-left: 3px solid var(--accent, #8f7cff); margin: 8px 0; padding: 2px 12px; color: var(--muted); }
   .md.doc a { color: #b3a6ff; }
+  .md.doc .docimg { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0 14px; }
+  .md.doc td .docimg { margin: 4px 0; }
+  .md.doc .docicon { width: 72px; height: 72px; border-radius: 16px; display: block; margin: 0 auto 6px; }
   .rbox.pick { max-width: 520px; height: auto; align-self: flex-start; margin-top: 8vh; }
   .pick-row { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .pick-row .act { min-width: 90px; }
@@ -3199,10 +3235,14 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
         else if (t[0] === '*') parent.append(el('i', null, t.slice(1, -1)));
         else {
           const img = t[0] === '!', mm = /^!?\[([^\]]*)\]\(([^)\s]+)\)$/.exec(t);
-          const a = el('a', null, img ? '🖼 ' + (mm[1] || 'picture') : null);
-          if (!img) inline(a, mm[1]);
-          ctx.link(a, mm[2], img);
-          parent.append(a);
+          const pic = img ? ctx.picture(mm[2]) : null;
+          if (pic) { const im = el('img', 'docimg'); im.src = pic; im.alt = mm[1]; im.loading = 'lazy'; const a = el('a'); a.href = pic; a.target = '_blank'; a.rel = 'noopener'; a.append(im); parent.append(a); }
+          else {
+            const a = el('a', null, img ? '🖼 ' + (mm[1] || 'picture') : null);
+            if (!img) inline(a, mm[1]);
+            ctx.link(a, mm[2], img);
+            parent.append(a);
+          }
         }
         last = re.lastIndex;
       }
@@ -3223,7 +3263,9 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
         continue;
       }
       if (!line.trim()) { endLists(); i++; continue; }
-      if (/^\s*<\/?(p|h1|img|a|div|br)\b/i.test(line)) {   // the README's centred HTML header: keep only its text
+      if (/^\s*<\/?(p|h1|img|a|div|br)\b/i.test(line)) {   // the README's centred HTML header: keep only its text (and the icon)
+        const src = /<img[^>]+src="([^"]+)"/i.exec(line), pic = src ? ctx.picture(src[1]) : null;
+        if (pic && /icon/.test(src[1])) { const im = el('img', 'docicon'); im.src = pic; im.alt = ''; box.append(im); i++; continue; }
         const t = line.replace(/<[^>]*>/g, '').trim(); if (t) { const p = el('p'); inline(p, t); box.append(p); }
         i++; continue;
       }
@@ -3282,15 +3324,19 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       body.replaceChildren(el('p', 'muted', 'Loading…'));
       try {
         const r = await fetch('?guide=' + encodeURIComponent(name), { credentials: 'same-origin' });
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+        const j = await r.json().catch(() => ({ error: 'The server answered with something else than a guide (HTTP ' + r.status + ').' }));
+        if (!r.ok || j.error) throw new Error(j.error || 'HTTP ' + r.status);
         guides = j.guides;
         if (!sel.options.length) guides.forEach(g => sel.append(Object.assign(el('option', null, g.title), { value: g.name })));
         sel.value = name;
         gh.href = j.web + j.path;
         const dir = j.path.includes('/') ? j.path.slice(0, j.path.lastIndexOf('/') + 1) : '';
         const resolve = rel => { const parts = (dir + rel).split('/'), out = []; parts.forEach(p => { if (p === '..') out.pop(); else if (p !== '.') out.push(p); }); return out.join('/'); };
-        const ctx = { link(a, href, img) {
+        const ctx = { picture(href) {
+          if (/^https?:/.test(href)) return null;
+          const p = resolve(href.split('#')[0]);
+          return /^docs\/images\/[A-Za-z0-9_-]+\.(png|jpg|gif|webp)$/.test(p) ? '?guide=img&path=' + encodeURIComponent(p) : null;
+        }, link(a, href, img) {
           if (/^https?:\/\//.test(href)) { a.href = href; a.target = '_blank'; a.rel = 'noopener'; return; }
           if (href[0] === '#') { a.href = '#'; a.onclick = e => { e.preventDefault(); const t = body.querySelector('#g-' + CSS.escape(href.slice(1))); if (t) t.scrollIntoView({ behavior: 'smooth' }); }; return; }
           const [p, hash] = href.split('#'), full = resolve(p), g = byPath(full);
