@@ -113,7 +113,7 @@ define('GAP_REPAIR', true);
 // challenge so the video comes through. Put both in bin/ next to record.php (see docs/platforms.md), or say
 // where yt-dlp is. Not needed for Twitch and Kick.
 // define('YTDLP_PATH', '/home/you/bin/yt-dlp');
-// Use the file called "yt-dlp" (it runs with the server's Python 3.10 or newer). The "yt-dlp_linux" file unpacks
+// Use the file called "yt-dlp" (it runs with the server's Python 3.11 or newer). The "yt-dlp_linux" file unpacks
 // itself into a folder and runs from there every time, which shared hosts' security scanners can report as a
 // suspicious process. The recorder finds a suitable Python by itself; or say which one:
 // define('YTDLP_PYTHON', '/opt/alt/python311/bin/python3.11');

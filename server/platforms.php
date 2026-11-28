@@ -567,7 +567,7 @@ function ytdlp_kind_of(string $f): string
     return 'program';
 }
 
-/** A Python 3.10+ to run the "yt-dlp" zip app with (YTDLP_PYTHON, then the usual places), or null. */
+/** A Python 3.11+ to run the "yt-dlp" zip app with (YTDLP_PYTHON, then the usual places), or null. */
 function ytdlp_python(): ?string
 {
     static $py = false;
@@ -586,12 +586,12 @@ function ytdlp_python(): ?string
         $seen[$c] = 1;
         $out = [];
         @exec(escapeshellarg($c) . ' -c ' . escapeshellarg('import sys, ssl; print("%d.%d" % sys.version_info[:2])') . ' 2>/dev/null', $out);
-        if (!preg_match('/^3\.(\d+)$/', trim($out[0] ?? ''), $m) || (int)$m[1] < 10) continue;
+        if (!preg_match('/^3\.(\d+)$/', trim($out[0] ?? ''), $m) || (int)$m[1] < 11) continue;
         if ($i === 0 && defined('YTDLP_PYTHON') && YTDLP_PYTHON !== '') { $py = $c; return $py; }
         if ((int)$m[1] > $best) { $best = (int)$m[1]; $py = $c; }
     }
     if ($py !== null) return $py;
-    $GLOBALS['ytdlpProblem'] = 'the "yt-dlp" file needs Python 3.10 or newer, and none was found (set YTDLP_PYTHON in config.php)';
+    $GLOBALS['ytdlpProblem'] = 'the "yt-dlp" file needs Python 3.11 or newer, and none was found (set YTDLP_PYTHON in config.php)';
     return null;
 }
 
