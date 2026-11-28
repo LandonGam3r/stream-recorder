@@ -73,7 +73,9 @@ function ai_update(string $file, callable $fn)
 /** Text the instructions ask for: no links, no control characters, limited length. */
 function ai_clean(string $s, int $max): string
 {
-    $s = strip_tags($s);
+    $s = str_replace('<3', '♥', $s);
+    // Only real tags go (strip_tags would also eat everything after a lone "<", like a "<3" in chat).
+    $s = preg_replace('#</?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*)?/?>#', '', $s) ?? $s;
     $s = preg_replace('#https?://\S+#i', '', $s) ?? $s;
     $s = trim(preg_replace('/[\x00-\x1F\x7F<>]+/u', ' ', $s) ?? '');
     return mb_substr(preg_replace('/\s{2,}/u', ' ', $s) ?? $s, 0, $max);

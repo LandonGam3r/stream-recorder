@@ -562,18 +562,32 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     $cmd = 'PATH=' . escapeshellarg("$bin:/usr/local/bin:/usr/bin:/bin") . ' HOME=' . escapeshellarg($tmp)
         . ' TMPDIR=' . escapeshellarg($tmp) . ' XDG_CACHE_HOME=' . escapeshellarg($tmp)
         . (@is_executable('/usr/bin/timeout') ? ' /usr/bin/timeout 90 ' : ' ') . escapeshellarg($yt)
-        . ' --no-warnings --no-config --no-cache-dir -g -f ' . escapeshellarg('best[protocol^=m3u8]/best')
-        . ' ' . escapeshellarg("https://www.youtube.com/watch?v=$videoId") . ' 2>&1';
+        . ' --no-config --no-cache-dir --no-playlist --ignore-no-formats-error --dump-single-json'
+        . ' ' . escapeshellarg("https://www.youtube.com/watch?v=$videoId") . ' 2> ' . escapeshellarg("$tmp/stderr.txt");
     $out = [];
     $rc = 1;
     @exec($cmd, $out, $rc);
+    $err = array_values(array_filter(array_map('trim', (array)@file($tmp . '/stderr.txt')), function ($l) { return preg_match('/^(ERROR|WARNING)/', $l); }));
+    // Every format of the live stream; we take an HLS playlist ourselves (no format choice that can fail).
+    $j = json_decode(implode("\n", $out), true);
     $url = '';
-    foreach ($out as $l) if (preg_match('#^https://[^\s]+$#', trim($l))) { $url = trim($l); break; }
+    $bestH = -1;
+    $cap = defined('QUALITY') && preg_match('/^(\d{3,4})p/', (string)QUALITY, $qm) ? (int)$qm[1] : 0;   // e.g. 480p30: at most 480 lines
+    foreach ((array)($j['formats'] ?? []) as $f) {
+        if (strpos((string)($f['protocol'] ?? ''), 'm3u8') === false || !preg_match('#^https://#', (string)($f['url'] ?? ''))) continue;
+        $h = (int)($f['height'] ?? 0);
+        if ($cap && $h > $cap) $h = -2 - $h / 10000;    // above the wanted quality: only if nothing else (the smallest then)
+        if (($f['vcodec'] ?? '') === 'none') $h = -1000;   // sound only: last choice
+        if ($h > $bestH || $url === '') { $bestH = $h; $url = (string)$f['url']; }
+    }
     foreach (array_keys($c) as $k) if (($c[$k]['at'] ?? $c[$k]['failed'] ?? 0) < time() - 86400) unset($c[$k]);
-    if ($rc !== 0 || $url === '') {
-        $GLOBALS['ytdlpProblem'] = 'yt-dlp failed: ' . clean_text(mb_substr(implode(' ', array_slice($out, -2)), 0, 300));
+    if ($url === '') {
+        // Say why: yt-dlp's own errors and warnings (no JavaScript runtime, bot check, ...), the most telling first.
+        usort($err, function ($a, $b) { return (int)(strpos($b, 'ERROR') === 0) - (int)(strpos($a, 'ERROR') === 0); });
+        $why = $err ? implode(' / ', array_slice(array_unique($err), 0, 3)) : ($j ? 'no live video formats' : 'no answer (exit ' . $rc . ')');
+        $GLOBALS['ytdlpProblem'] = 'yt-dlp failed: ' . clean_text(mb_substr($why, 0, 400));
         if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg($GLOBALS['ytdlpProblem']);
-        $c[$videoId] = ['failed' => time(), 'why' => mb_substr($GLOBALS['ytdlpProblem'], 15, 160)];
+        $c[$videoId] = ['failed' => time(), 'why' => mb_substr($GLOBALS['ytdlpProblem'], 15, 300)];
         @file_put_contents($cache, json_encode($c));
         return null;
     }
