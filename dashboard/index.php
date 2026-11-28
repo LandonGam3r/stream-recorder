@@ -1728,7 +1728,7 @@ const GUIDES = [
     'youtube' => ['YouTube upload', 'docs/youtube.md'], 'ai-summary' => ['AI summaries and extras', 'docs/ai-summary.md'],
     'pc-scan' => ['PC scan: subtitles and translation', 'docs/pc-scan.md'], 'pc-tools' => ['PC tools', 'pc-tools/README.md'],
     'how-it-works' => ['How it works', 'docs/how-it-works.md'], 'security' => ['Security', 'docs/security.md'],
-    'troubleshooting' => ['Troubleshooting', 'docs/troubleshooting.md'], 'changelog' => ['What changed', 'CHANGELOG.md'],
+    'troubleshooting' => ['Troubleshooting', 'docs/troubleshooting.md'], 'changelog' => ['What changed', 'CHANGELOG.md'], 'story' => ['The story', 'docs/story.md'],
 ];
 if (isset($_GET['guide'])) {
     header('Content-Type: application/json; charset=utf-8');

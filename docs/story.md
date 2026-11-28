@@ -1,0 +1,73 @@
+# How Stream Recorder™ came together
+
+This is the story of Stream Recorder from the first idea to version 2.0.0: less than two weeks in November 2026, built by Landon together with Claude (Anthropic's AI) in one long working session. Landon decided what to build and tested every version on his own server; Claude wrote the code, the tests and the documentation. Private details (server addresses, accounts, keys) are left out.
+
+## The idea
+
+Landon wanted every stream of a few Twitch streamers recorded, with the chat, without leaving a PC on day and night. What he did have was a cheap shared web host: PHP, a cron job, a few gigabytes, and the usual limits. So the question was: can a shared web host record live video?
+
+## Fighting the host (before 1.0)
+
+Almost every first attempt ran into a limit of the host, and almost every design choice in the recorder comes from one of them:
+
+- **The cron job ran PHP 5** by default. The cron line now names a modern PHP explicitly, and *Setup check* (later) shows which one runs.
+- **Twitch chat's usual port was blocked.** Chat moved to Twitch's WebSocket address, which goes through like normal web traffic.
+- **Long processes were killed**, and cron didn't start exactly on the minute. A single process can't record a three-hour stream there. The answer became **relay recording**: each cron run records for a while, and the next one takes over before the previous one stops, so nothing is lost in between. This is still the heart of the recorder ([how it works](how-it-works.md)).
+- **A disk limit of about 7 MB/s** for everything the account does. Converting a big recording at full speed would choke the website, so conversion to MP4 runs paced, without re-encoding, in the background.
+- **Email** was the first way to hear about new recordings. It was dropped on 22 November: the dashboard became the control centre, with alerts instead of mail.
+
+The name got a ™ along the way, and it stayed.
+
+**1.0.0 went public on 22 November**: relay recording, chat, lossless MP4, optional ad-free recording with your own Twitch login, optional YouTube upload, a dashboard with a disk IO graph, a player with chat replay, and documentation for web servers and local installs.
+
+## A release a day (24–27 November)
+
+Once the recorder ran reliably, Landon used it every day and every use brought ideas. Most days ended with one or more releases:
+
+- **1.1–1.2:** the player got chat search, preview pictures on the seek bar and proper controls; **YouTube moments** rules find moments in a recording (a raid, a word in chat) and put them in the YouTube description.
+- **1.3–1.4: the PC scan.** Speech recognition and translation run in Chrome on your own graphics card, so the server doesn't have to. A recording gets subtitles, translated subtitles and chat, and moments from what was said. A six-hour stream took about 0.7× its length, which was good enough.
+- **1.5: a full security review.** Disk guard, a length cap, log rotation, *log out everywhere*, a frozen copy of the speech library with checksums, and a check in the GitHub workflow that fails if a key or a personal config is ever committed.
+- **1.6–1.7: AI summaries with Claude.** The server sends what was said, the chat and a picture every few minutes to Anthropic's batch API (half price, and no long-running process, which the host wouldn't allow anyway). The very first real summary cost 12.5 cents with the larger model; with the small model it's well under a cent. 1.7 found why downloads to the PC got slower and slower: Chrome copies the whole file every time something is added, so at 20 GB every save copied 20 GB. The video is now saved in pieces and joined once.
+- **1.8: the summary tool for any link.** A PC tool that summarises any YouTube or Twitch link. Then came the graphics card saga: five fix releases (1.8.2–1.8.6) for YouTube's formats, a library that dropped an option, NVIDIA libraries Windows couldn't find, and finally the discovery that Landon's card was simply too old for the speech engine. The tool now recognises such cards and goes straight to the processor.
+
+## A road not taken
+
+Around the same time, a viewer tracker was built and planned as an add-on: who joins and leaves a stream, where viewers go afterwards. After weighing it up, Landon decided to skip it entirely. Stream Recorder doesn't track anyone, and that's now part of what it is: *No tracking of any kind* is in the README.
+
+## Planning version 2 (27 November)
+
+Version 2 was planned as six phases, each built, tested and approved before the next. Just as important was the list of things *not* to build: Discord bots, podcasts, following raids, push notifications, cloud archives, viewer accounts. Docker was allowed only if it stayed in one tidy folder.
+
+1. **More than Twitch.** Kick and YouTube Live, behind one platform layer, so everything after the recording (chat replay, MP4, upload, summaries) works the same. Plus storage rules: old video can delete itself while the text stays.
+2. **Everything searchable.** One search over chat, spoken words, summaries and bookmarks of every recording, a text view that opens a six-hour stream instantly, viewer counts, moments and bookmarks in the player, and chat on the video.
+3. **More from the summary.** YouTube chapters, a thumbnail with a few words on it, clips and vertical Shorts, questions about a stream, live check-ins and a weekly digest.
+4. **Kick and YouTube chat**, and **gap repair**: holes in a Twitch recording (an ad break, a missed piece) are filled from the stream's VOD before the MP4 is made.
+5. **Setup check, update notice and Docker.** What your host can do, in one list, with the exact cron line.
+6. **A second security review, then the docs.** Every outgoing request now refuses private network addresses, emote pictures are off by default, and a separate HTTP test suite checks the dashboard from the outside.
+
+Claude built each phase in a sandbox against stand-in servers that pretend to be Twitch, Kick, YouTube, Google and Anthropic, so the whole chain (a live stream with ad breaks, the VOD, the summary, the upload) could be tested end to end before Landon tried it for real.
+
+## Meeting the real world (28 November)
+
+The stand-ins were faithful, but the real internet had moved on:
+
+- **Kick chat stayed silent.** Kick had retired its old chat service weeks earlier. The recorder now asks Kick which service to use and connects to the new one.
+- **YouTube refused its video** to the server. The fix took four rounds: the free tool yt-dlp to get the video address; then the host refusing to run programs from its temporary folder, so yt-dlp got its own; then a format error, so the recorder now reads all formats and picks one itself. When YouTube still says no, the chat is recorded anyway.
+- **A lesson about keys.** Setup check called a working encryption key "weak" and offered a new one. Changing it locked every stored token. Now a key that works is never questioned, and Setup check lists any stored secret the current key can't open.
+- **A heart cut a check-in short.** `<3` in chat looked like the start of an HTML tag, and everything after it vanished. Only real tags are removed now.
+- **Guides without pictures.** Cloudflare replaced error pages with its own, and pictures from GitHub couldn't be shown. The dashboard now passes the pictures through and answers errors in a way Cloudflare leaves alone.
+
+Then Kick chat came in, YouTube recorded, and the keys were back.
+
+**2.0.0 was released on 28 November**, six days after 1.0.0: 22 releases in all.
+
+## How it was made
+
+- **Landon** set the direction, chose between options, and tested every version on his real server with real streams. His bug reports came with logs and screenshots, which made most fixes quick.
+- **Claude** wrote the code, built a test setup with stand-in servers, and kept the documentation in step with every change. By 2.0.0 there were about 250 automated checks, run on every commit.
+- **Nothing was built without a go.** Bigger changes started as a written plan with the decisions that needed making; small findings were fixed straight away.
+- **Plain language** in the dashboard and the docs: what something does and what to do about it, without jargon.
+
+## After 2.0.0
+
+The same day, the dashboard got a new look for 2.1: pages instead of one long page, pictures of the streamers, preview pictures of recordings, a status page with the last 60 days, and Shorts with the streamer's face cam on top. See the [changelog](../CHANGELOG.md) for what came next.
