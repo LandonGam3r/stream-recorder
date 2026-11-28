@@ -1484,7 +1484,8 @@ function check_token_health(): void
     $statusFile = "$dir/token_status.json";
     $st = file_exists($statusFile) ? (json_decode((string)file_get_contents($statusFile), true) ?: []) : [];
     $needName = ($st['status'] ?? '') === 'valid' && empty($st['login']) && time() - ($st['checked'] ?? 0) >= 600; // the player needs your Twitch name: get it soon
-    if (!$needName && time() - ($st['checked'] ?? 0) < TOKEN_CHECK_INTERVAL - 5) return;
+    $newToken = file_exists("$dir/token_setup.txt");   // a new token is taken in right away, not at the next hourly check
+    if (!$newToken && !$needName && time() - ($st['checked'] ?? 0) < TOKEN_CHECK_INTERVAL - 5) return;
 
     $lk = fopen("$dir/.check.lock", 'c');
     if (!$lk || !flock($lk, LOCK_EX | LOCK_NB)) return; // another channel's run is checking
