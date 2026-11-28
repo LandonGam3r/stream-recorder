@@ -287,7 +287,7 @@ function login_page(string $error = '', int $code = 200): void
 }
 
 if (!$authed) {
-    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'guide', 'chimg', 'search', 'bookmarks', 'aiextra']));
+    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'guide', 'chimg', 'facecam', 'search', 'bookmarks', 'aiextra']));
     if (isset($_GET['api']) || isset($_GET['io'])) { // the open dashboard noticed it's logged out: reload shows the login form
         http_response_code(401);
         header('Content-Type: application/json');
@@ -467,6 +467,7 @@ function collect(): array
             'storage' => $list[$name]['storage'] ?? null,
             'not_found' => !empty($st['not_found']),
             'wrapping_up' => !empty($st['stream_id']) && empty($list[$name]['enabled']),
+            'facecam' => (function ($j, $img) { return $j || $img ? ['box' => $j['box'] ?? null, 'note' => $j['note'] ?? null, 'by' => $j['by'] ?? null, 'at' => $j['at'] ?? null, 'image' => $img] : null; })(read_json("$chanDir/.facecam.json"), is_file("$chanDir/.facecam.jpg") ? (int)filemtime("$chanDir/.facecam.jpg") : null),
             'images' => (function ($j) { return ['avatar' => !empty($j['avatar']), 'banner' => !empty($j['banner']), 'v' => (int)($j['at'] ?? 0)]; })(read_json("$chanDir/.images.json")),
             'checkin' => $recording && !empty($st['dir']) ? (function ($f) { $l = read_json($f); return $l ? end($l) : null; })("$chanDir/{$st['dir']}/checkins.json") : null,
         ];
@@ -721,7 +722,7 @@ function ai_extras_info(string $d): ?array
     $made = [];
     foreach ($clips as $c) {
         $made[] = ['id' => (string)($c['id'] ?? ''), 'i' => (int)($c['i'] ?? -1), 'kind' => (string)($c['kind'] ?? ''), 'state' => (string)($c['state'] ?? ''),
-            'title' => (string)($c['title'] ?? ''), 'error' => $c['error'] ?? null, 'youtube' => $c['youtube'] ?? null, 'upload' => (string)($c['upload'] ?? ''),
+            'title' => (string)($c['title'] ?? ''), 'error' => $c['error'] ?? null, 'youtube' => $c['youtube'] ?? null, 'upload' => (string)($c['upload'] ?? ''), 'layout' => (string)($c['layout'] ?? ''),
             'file' => is_file("$d/clips/" . ($c['id'] ?? 'x') . '.mp4')];
     }
     return ['chapters' => $x['chapters'] ?? [], 'clips' => $x['clips'] ?? [], 'made' => $made,
@@ -1442,7 +1443,7 @@ if (isset($_GET['aiextra'])) {
         $acct = (string)($in['upload'] ?? '');
         $accounts = array_map(function ($f) { return substr(basename($f, '.enc'), 8); }, glob(REC_DIR . '/secret/youtube_*.enc') ?: []);
         if ($acct !== '' && !in_array($acct, $accounts, true)) action_fail(400, 'No YouTube account with that name is set up.');
-        $err = clip_request($d, (int)($in['index'] ?? -1), $kind, $acct);
+        $err = clip_request($d, (int)($in['index'] ?? -1), $kind, $acct, ($in['layout'] ?? '') === 'facecam' ? 'facecam' : 'center');
         if ($err !== null) action_fail(409, $err);
         $chanLog(($kind === 'short' ? 'Short' : 'Clip') . ' requested via the dashboard: ' . basename($d) . ($acct !== '' ? " (then to YouTube: $acct)" : '') . ' - cut by the next cron runs when nothing is recording');
         echo json_encode(['ok' => true]);
@@ -1488,6 +1489,36 @@ if (isset($_GET['aiextra'])) {
         exit;
     }
     action_fail(400, 'Unknown action.');
+}
+
+// ---------------------------------------------------------------- face cam for Shorts: find with Claude, set by hand, or none
+if (isset($_GET['facecam'])) {
+    $in = check_action_request();
+    $ch = (string)($in['channel'] ?? '');
+    if (!preg_match(STREAMER_KEY_RE, $ch) || !is_dir(REC_DIR . "/recordings/$ch")) action_fail(404, 'Unknown streamer.');
+    if (is_file(REC_DIR . '/ai.php')) require_once REC_DIR . '/ai.php';
+    $dir = REC_DIR . "/recordings/$ch";
+    $op = (string)($in['op'] ?? '');
+    if ($op === 'find') {
+        $recs = array_filter(glob("$dir/*/video.mp4") ?: [], 'is_file');
+        if (!$recs) action_fail(409, 'This streamer has no recording with an MP4 yet.');
+        usort($recs, function ($a, $b) { return filemtime($b) <=> filemtime($a); });
+        file_put_contents("$dir/.facecam_find", basename(dirname($recs[0])));
+        echo json_encode(['ok' => true, 'note' => 'Claude looks at a picture of ' . basename(dirname($recs[0])) . ' at the next cron run when nothing is recording.']);
+        exit;
+    }
+    $j = read_json("$dir/.facecam.json");
+    if ($op === 'set') {
+        $box = function_exists('facecam_valid') ? facecam_valid($in['box'] ?? null) : null;
+        if (!$box) action_fail(400, 'That box is too small or outside the picture.');
+        $j = ['box' => $box, 'by' => 'you', 'at' => time(), 'note' => 'set by you'] + $j;
+        $j['box'] = $box; $j['by'] = 'you'; $j['note'] = 'set by you';
+    } elseif ($op === 'clear') {
+        $j['box'] = null; $j['by'] = 'you'; $j['note'] = 'no face cam: Shorts use the middle of the picture';
+    } else action_fail(400, 'Unknown action.');
+    file_put_contents("$dir/.facecam.json", json_encode($j));
+    echo json_encode(['ok' => true]);
+    exit;
 }
 
 // ---------------------------------------------------------------- streamers: add / switch / settings / remove
@@ -1674,11 +1705,11 @@ if (isset($_GET['footage'])) {
 // ---------------------------------------------------------------- a streamer's profile picture / banner (fetched by the recorder)
 if (isset($_GET['chimg'])) {
     $ch = (string)$_GET['chimg'];
-    $kind = ($_GET['kind'] ?? '') === 'banner' ? 'banner' : 'avatar';
+    $kind = in_array($_GET['kind'] ?? '', ['banner', 'facecam'], true) ? $_GET['kind'] : 'avatar';
     if (!preg_match(STREAMER_KEY_RE, $ch)) not_found();
     $info = read_json(REC_DIR . "/recordings/$ch/.images.json");
-    $f = REC_DIR . "/recordings/$ch/.$kind";
-    $type = (string)($info[$kind] ?? '');
+    $f = REC_DIR . "/recordings/$ch/." . ($kind === 'facecam' ? 'facecam.jpg' : $kind);
+    $type = $kind === 'facecam' ? 'image/jpeg' : (string)($info[$kind] ?? '');
     if (!in_array($type, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true) || !is_file($f)) not_found();
     header('Content-Type: ' . $type);
     header('Cache-Control: private, max-age=86400');
@@ -2356,6 +2387,12 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     .mainnav a { padding: 6px 9px; }
     .bigtile { min-height: 0; padding: 16px; }
   }
+.fcbox { margin-top: 22px; border-top: 1px solid var(--line, #2a2d36); padding-top: 14px; }
+.fcstage { position: relative; max-width: 640px; margin: 10px 0; cursor: crosshair; touch-action: none; user-select: none; border-radius: 8px; overflow: hidden; }
+.fcstage img { display: block; width: 100%; }
+.fcrect { position: absolute; border: 2px solid #8b7cf6; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); border-radius: 4px; pointer-events: none; }
+.fcrect.draft { border-style: dashed; border-color: #f5c451; }
+.fcrow { display: flex; gap: 8px; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -3086,7 +3123,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
         row.append(t, el('span', 'ex-title', title + ' (' + (b - a) + ' s)'));
         const made = (x.made || []).filter(m => m.i === i);
         made.forEach(m => {
-          const tag = el('span', 'ex-made ' + m.state, (m.kind === 'short' ? 'Short' : 'Clip') + ': ' + ({ queued: 'waiting (cut when nothing is recording)', cutting: 'being cut…', done: 'ready', failed: 'failed' }[m.state] || m.state));
+          const tag = el('span', 'ex-made ' + m.state, (m.kind === 'short' ? (m.layout === 'facecam' ? 'Short (face cam)' : 'Short') : 'Clip') + ': ' + ({ queued: 'waiting (cut when nothing is recording)', cutting: 'being cut…', done: 'ready', failed: 'failed' }[m.state] || m.state));
           if (m.error) tag.title = m.error;
           row.append(tag);
           if (m.file) { const dl = el('a', 'act', 'Download'); dl.href = fileUrl('clips/' + m.id + '.mp4') + '&dl=1'; row.append(dl); const w = el('a', 'act', 'Watch'); w.href = fileUrl('clips/' + m.id + '.mp4'); w.target = '_blank'; w.rel = 'noopener'; row.append(w); }
@@ -3098,11 +3135,15 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
           const has = k => made.some(m => m.kind === k && m.state !== 'failed');
           if (!has('clip')) { const b1 = el('button', 'act', 'Cut clip'); b1.title = 'Cut this moment as it was recorded (fast, no quality loss)'; b1.onclick = () => clipAction(c, r, { op: 'clip', index: i, kind: 'clip' }); row.append(b1); }
           if (!has('short')) {
-            const b2 = el('button', 'act', 'Make Short'); b2.title = 'Vertical 9:16 from the middle of the picture, for YouTube Shorts';
+            const b2 = el('button', 'act', 'Make Short'); b2.title = 'Vertical 9:16 for YouTube Shorts';
+            const fc = c.facecam, noCam = fc && fc.at && !fc.box;
+            const lay = el('select'); lay.title = 'Face cam on top and the game below (Claude finds the face cam the first time), or just the middle of the picture';
+            [['facecam', 'face cam + game'], ['center', 'middle of the picture']].forEach(([v, l]) => { const o = el('option', null, l); o.value = v; lay.append(o); });
+            lay.value = noCam ? 'center' : 'facecam';
             const sel = el('select'); sel.title = 'Upload the Short to YouTube?';
             [['', 'keep here'], ...accts.map(a => [a.name, 'upload to ' + a.name])].forEach(([v, l]) => { const o = el('option', null, l); o.value = v; sel.append(o); });
-            b2.onclick = () => clipAction(c, r, { op: 'clip', index: i, kind: 'short', upload: sel.value });
-            row.append(b2); if (accts.length) row.append(sel);
+            b2.onclick = () => clipAction(c, r, { op: 'clip', index: i, kind: 'short', upload: sel.value, layout: lay.value });
+            row.append(b2, lay); if (accts.length) row.append(sel);
           }
         }
         side.append(row);
@@ -4075,10 +4116,51 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     });
     box.append(tabs);
     const pane = el('div', 'tabpane');
-    if (route.tab === 'settings') { pane.append(parts.set); pane.classList.add('panel'); }
+    if (route.tab === 'settings') { pane.append(parts.set, faceCamBox(c)); pane.classList.add('panel'); }
     else if (route.tab === 'log') pane.append(parts.log);
     else { const h3 = parts.recs.querySelector('h3'); if (h3) h3.remove(); pane.append(parts.recs); }
     box.append(pane);
+  }
+
+  // Face cam for Shorts: Claude finds it once; here you can check it, draw it yourself, or say there is none.
+  const fcDraft = {}; let fcBusy = false; const fcMsg = {};
+  function faceCamBox(c) {
+    const fc = c.facecam || {}, wrap = el('div', 'fcbox');
+    wrap.append(el('h3', null, 'Face cam for Shorts'));
+    wrap.append(el('p', 'muted', 'A "face cam + game" Short puts this part of the picture on top and the game below it. Drag on the picture to draw the box yourself.'));
+    const box = fcDraft[c.name] || fc.box;
+    if (fc.image) {
+      const stage = el('div', 'fcstage');
+      const im = el('img'); im.src = '?chimg=' + encodeURIComponent(c.name) + '&kind=facecam&v=' + fc.image; im.alt = 'A picture from the stream'; im.draggable = false;
+      const r = el('div', 'fcrect' + (fcDraft[c.name] ? ' draft' : ''));
+      const place = b => { r.style.display = b ? '' : 'none'; if (b) Object.assign(r.style, { left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%' }); };
+      place(box);
+      stage.append(im, r);
+      let p0 = null;
+      const at = e => { const q = stage.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - q.left) / q.width)), Math.max(0, Math.min(1, (e.clientY - q.top) / q.height))]; };
+      stage.onpointerdown = e => { e.preventDefault(); p0 = at(e); fcBusy = true; stage.setPointerCapture(e.pointerId); r.classList.add('draft'); };
+      stage.onpointermove = e => { if (!p0) return; const [x, y] = at(e); place({ x: Math.min(p0[0], x), y: Math.min(p0[1], y), w: Math.abs(x - p0[0]), h: Math.abs(y - p0[1]) }); };
+      stage.onpointerup = e => {
+        if (!p0) return; const [x, y] = at(e);
+        const b = { x: Math.min(p0[0], x), y: Math.min(p0[1], y), w: Math.abs(x - p0[0]), h: Math.abs(y - p0[1]) }; p0 = null; fcBusy = false;
+        if (b.w > 0.04 && b.h > 0.04) { fcDraft[c.name] = b; fcMsg[c.name] = 'Not saved yet.'; } render(lastData);
+      };
+      wrap.append(stage);
+    }
+    const st = el('p', 'rec-sub', fcMsg[c.name] || (fc.box ? 'Face cam ' + (fc.by === 'you' ? 'set by you' : 'found by Claude') + '.' : fc.note ? fc.note[0].toUpperCase() + fc.note.slice(1) + '.' : 'Not looked for yet: Claude looks the first time you make a face-cam Short, or press Find.'));
+    const row = el('div', 'fcrow');
+    const act = async (body, msg) => { try { const j = await post('?facecam=1', Object.assign({ channel: c.name }, body)); fcMsg[c.name] = (j && j.note) || msg; delete fcDraft[c.name]; } catch (e) { fcMsg[c.name] = e.message; } await load(); };
+    if (fcDraft[c.name]) {
+      const sv = el('button', 'act', 'Save this box'); sv.onclick = () => act({ op: 'set', box: fcDraft[c.name] }, 'Saved: the next Shorts use this box.');
+      const un = el('button', 'act', 'Undo'); un.onclick = () => { delete fcDraft[c.name]; delete fcMsg[c.name]; render(lastData); };
+      row.append(sv, un);
+    }
+    const fd = el('button', 'act', fc.image ? 'Find again with Claude' : 'Find with Claude'); fd.title = 'Takes a picture of the newest recording and asks Claude where the face cam is (a fraction of a cent)';
+    fd.onclick = () => act({ op: 'find' }, 'Asked.');
+    row.append(fd);
+    if (fc.box) { const no = el('button', 'act', 'No face cam'); no.title = 'Shorts of this streamer then use the middle of the picture'; no.onclick = () => act({ op: 'clear' }, 'Shorts now use the middle of the picture.'); row.append(no); }
+    wrap.append(st, row);
+    return wrap;
   }
 
   function renderStatus(data) {
@@ -4156,7 +4238,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       const d = await r.json();
       lastData = d;
       const a = document.activeElement;
-      if (!(a && a.tagName === 'SELECT' && a.closest('main'))) render(d); // don't close a list someone is choosing from
+      if (!(a && a.tagName === 'SELECT' && a.closest('main')) && !fcBusy) render(d); // don't close a list someone is choosing from
       $('#err').style.display = 'none';
     } catch (e) {
       $('#err').textContent = 'Could not refresh (' + e.message + '). Retrying…';

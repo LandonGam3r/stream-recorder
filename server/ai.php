@@ -282,18 +282,22 @@ function ai_after_upload(string $dir, string $videoId, string $acct): void
 
 // ---- clips and Shorts
 
-/** The dashboard asks for a clip: $kind 'clip' (as recorded) or 'short' (vertical, for YouTube Shorts). */
-function clip_request(string $dir, int $index, string $kind, string $upload): ?string
+/**
+ * The dashboard asks for a clip: $kind 'clip' (as recorded) or 'short' (vertical, for YouTube Shorts).
+ * A Short's $layout: 'facecam' (the streamer's face cam on top, the game below) or 'center' (the middle of the picture).
+ */
+function clip_request(string $dir, int $index, string $kind, string $upload, string $layout = 'center'): ?string
 {
     $x = ai_read("$dir/ai_extras.json");
     $c = $x['clips'][$index] ?? null;
     if (!is_array($c)) return 'That clip is not in the summary anymore.';
     if (!is_file("$dir/video.mp4")) return 'This recording has no video.mp4 (anymore).';
-    return ai_update("$dir/clips.json", function (array &$list) use ($c, $index, $kind, $upload) {
+    $layout = $kind === 'short' && $layout === 'facecam' ? 'facecam' : 'center';
+    return ai_update("$dir/clips.json", function (array &$list) use ($c, $index, $kind, $upload, $layout) {
         foreach ($list as $e) if (($e['i'] ?? -1) === $index && ($e['kind'] ?? '') === $kind && in_array($e['state'] ?? '', ['queued', 'cutting', 'done'], true)) return 'That one is already made or being made.';
         if (count($list) >= 40) return 'At most 40 clips per recording.';
         $list[] = ['id' => bin2hex(random_bytes(4)), 'i' => $index, 'kind' => $kind, 'start' => $c[0], 'end' => $c[1], 'title' => $c[2],
-            'state' => 'queued', 'upload' => $upload, 'asked' => time()];
+            'state' => 'queued', 'upload' => $upload, 'asked' => time(), 'layout' => $layout];
         return null;
     });
 }
@@ -333,6 +337,12 @@ function process_clips(): void
     }
     if (!$ff || !exec_available() || any_channel_recording()) return;
     if (function_exists('disk_low') && disk_low()[1]) return; // no room: wait (recordings come first)
+    foreach (glob(RECORDINGS_DIR . '/*/.facecam_find') ?: [] as $req) {   // "Find with Claude" on the dashboard
+        $chanDir = dirname($req);
+        $rec = trim((string)file_get_contents($req));
+        @unlink($req);
+        if (is_file("$chanDir/$rec/video.mp4")) facecam_find($ff, $chanDir, "$chanDir/$rec", null);
+    }
     foreach ($files as $cf) {
         $dir = dirname($cf);
         foreach (ai_read($cf) as $e) {
@@ -341,6 +351,9 @@ function process_clips(): void
             if (!is_file("$dir/video.mp4")) {
                 ai_update($cf, function (array &$l) use ($e) { foreach ($l as &$x) if ($x['id'] === $e['id']) { $x['state'] = 'failed'; $x['error'] = 'no video.mp4'; } });
                 continue;
+            }
+            if (($e['layout'] ?? '') === 'facecam' && !is_file(dirname($dir) . '/.facecam.json')) {
+                facecam_find($ff, dirname($dir), $dir, (float)$e['start'] + 2);   // first face-cam Short of this streamer: find the face cam once
             }
             clip_start($ff, $dir, $e);
             ai_update($cf, function (array &$l) use ($e) { foreach ($l as &$x) if ($x['id'] === $e['id']) { $x['state'] = 'cutting'; $x['started'] = time(); } });
@@ -355,17 +368,21 @@ function clip_start(string $ff, string $dir, array $e): void
     $out = "$dir/clips/{$e['id']}.mp4";
     $dur = max(1, (int)$e['end'] - (int)$e['start']);
     $prefix = (@is_executable('/usr/bin/ionice') ? '/usr/bin/ionice -c3 ' : '') . (@is_executable('/usr/bin/nice') ? '/usr/bin/nice -n 19 ' : '');
-    $args = $e['kind'] === 'short'
+    $box = ($e['layout'] ?? '') === 'facecam' ? facecam_box(dirname($dir)) : null;
+    $enc = ' -c:v libx264 -preset veryfast -crf 22 -threads 2 -c:a aac -b:a 128k';
+    $args = $e['kind'] !== 'short' ? ' -c copy -avoid_negative_ts make_zero'
+        // Face cam on top (1080x720), the game below (1080x1200, the middle of the picture): 1080x1920.
+        : ($box ? ' -filter_complex ' . escapeshellarg(sprintf('[0:v]split=2[a][b];[a]crop=iw*%.4f:ih*%.4f:iw*%.4f:ih*%.4f,scale=1080:720:force_original_aspect_ratio=increase,crop=1080:720[top];'
+                . '[b]scale=-2:1200,crop=1080:1200[bot];[top][bot]vstack=inputs=2,setsar=1[v]', $box['w'], $box['h'], $box['x'], $box['y'])) . ' -map [v] -map 0:a?' . $enc
         // Vertical 9:16 from the middle of the picture, 1080x1920 (YouTube Shorts: vertical and at most 3 minutes).
-        ? ' -vf ' . escapeshellarg('crop=ih*9/16:ih,scale=1080:1920,setsar=1') . ' -c:v libx264 -preset veryfast -crf 22 -threads 2 -c:a aac -b:a 128k'
-        : ' -c copy -avoid_negative_ts make_zero';
+            : ' -vf ' . escapeshellarg('crop=ih*9/16:ih,scale=1080:1920,setsar=1') . $enc);
     $cmd = $prefix . escapeshellarg($ff) . ' -nostdin -hide_banner -loglevel error -y -ss ' . (int)$e['start'] . ' -i ' . escapeshellarg("$dir/video.mp4")
         . ' -t ' . $dur . $args . ' -movflags +faststart ' . escapeshellarg($out) . ' 2> ' . escapeshellarg("$dir/clips/{$e['id']}.log");
     $exit = escapeshellarg("$dir/clips/{$e['id']}.exit");
     $inner = $cmd . '; echo $? > ' . $exit . '.tmp && mv ' . $exit . '.tmp ' . $exit;
     $setsid = @is_executable('/usr/bin/setsid') ? '/usr/bin/setsid ' : (@is_executable('/bin/setsid') ? '/bin/setsid ' : '');
     @exec('nohup ' . $setsid . '/bin/sh -c ' . escapeshellarg($inner) . ' > /dev/null 2>&1 < /dev/null &');
-    logmsg('Cutting ' . ($e['kind'] === 'short' ? 'a Short' : 'a clip') . " from " . basename($dir) . ": \"{$e['title']}\" (" . ai_clock($e['start']) . ", {$dur}s)");
+    logmsg('Cutting ' . ($e['kind'] === 'short' ? ($box ? 'a Short (face cam + game)' : 'a Short') : 'a clip') . ($e['kind'] === 'short' && ($e['layout'] ?? '') === 'facecam' && !$box ? ' - no face cam known, so the middle of the picture' : '') . " from " . basename($dir) . ": \"{$e['title']}\" (" . ai_clock($e['start']) . ", {$dur}s)");
 }
 
 /** Title and description of a clip upload. */
@@ -400,6 +417,53 @@ function clip_uploaded(string $dir, string $id, string $videoId, string $privacy
 // ------------------------------------------------------------------ the quick AI jobs: ask, check-ins, digest
 
 /** A normal Messages API call. Returns [text or null, usage, error or null]. */
+// ---- face cam for Shorts
+
+/** The streamer's face-cam box (fractions of the picture: x, y, w, h), or null. */
+function facecam_box(string $chanDir): ?array
+{
+    $b = ai_read("$chanDir/.facecam.json")['box'] ?? null;
+    return facecam_valid($b);
+}
+
+function facecam_valid($b): ?array
+{
+    if (!is_array($b)) return null;
+    $v = [];
+    foreach (['x', 'y', 'w', 'h'] as $k) { if (!isset($b[$k]) || !is_numeric($b[$k])) return null; $v[$k] = round(max(0, min(1, (float)$b[$k])), 4); }
+    if ($v['w'] < 0.04 || $v['h'] < 0.04 || $v['x'] + $v['w'] > 1.001 || $v['y'] + $v['h'] > 1.001) return null;
+    return $v;
+}
+
+/** Takes one picture of the recording and asks Claude where the face cam is; saves the picture and the box. */
+function facecam_find(string $ff, string $chanDir, string $dir, ?float $at): void
+{
+    $meta = json_decode((string)@file_get_contents("$dir/meta.json"), true) ?: [];
+    $len = (float)($meta['recorded_seconds'] ?? 0);
+    $at = $at ?? ($len > 120 ? $len * 0.3 : 30);
+    $img = "$chanDir/.facecam.jpg";
+    @exec(escapeshellarg($ff) . ' -v error -y -ss ' . sprintf('%.1f', $at) . ' -i ' . escapeshellarg("$dir/video.mp4") . ' -frames:v 1 -vf scale=1280:-2 -q:v 4 ' . escapeshellarg("$img.tmp.jpg") . ' 2>&1', $o, $rc);
+    if (($rc ?? 1) !== 0 || !is_file("$img.tmp.jpg")) { logmsg('Face cam: could not take a picture from ' . basename($dir)); return; }
+    rename("$img.tmp.jpg", $img);
+    $info = ['box' => null, 'by' => 'claude', 'at' => time(), 'from' => basename($dir)];
+    if (summary_api_key() === null) { $info['note'] = 'no Claude key: draw the box yourself'; file_put_contents("$chanDir/.facecam.json", json_encode($info)); return; }
+    $model = summary_settings(dirname(RECORDINGS_DIR))['model'];
+    [$text, $usage, $err] = ai_message(['model' => $model, 'max_tokens' => 200,
+        'system' => 'You find the streamer\'s face camera in a picture of a live stream: the small video of a person (often in a corner, sometimes with a frame). Answer with JSON only: {"facecam":{"x":0.0,"y":0.0,"w":0.0,"h":0.0}} as fractions of the picture\'s width and height (x,y = top-left corner), tight around the camera picture, or {"facecam":null} when there is no face camera (a full-screen camera counts as none).',
+        'messages' => [['role' => 'user', 'content' => [
+            ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => 'image/jpeg', 'data' => base64_encode((string)file_get_contents($img))]],
+            ['type' => 'text', 'text' => 'Where is the face camera in this stream picture?']]]]], 60);
+    if ($text === null) { $info['note'] = 'Claude did not answer: ' . $err; logmsg('Face cam: ' . $info['note']); }
+    else {
+        $j = json_decode(preg_replace('/^[^{]*|[^}]*$/s', '', $text), true);
+        $info['box'] = facecam_valid($j['facecam'] ?? null);
+        $info['cost'] = ai_cost($model, $usage);
+        $info['note'] = $info['box'] ? 'found by Claude' : 'Claude found no face cam';
+        logmsg('Face cam for Shorts: ' . $info['note'] . ($info['box'] ? sprintf(' (%.0f%%,%.0f%% %.0fx%.0f%%)', $info['box']['x'] * 100, $info['box']['y'] * 100, $info['box']['w'] * 100, $info['box']['h'] * 100) : ''));
+    }
+    file_put_contents("$chanDir/.facecam.json", json_encode($info));
+}
+
 function ai_message(array $params, int $timeout = 120): array
 {
     $key = summary_api_key();

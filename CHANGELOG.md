@@ -2,6 +2,23 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.1.0] - 2026-11-28
+
+A new look: the dashboard is now made of pages, with a status page and pictures of your streamers. Updating from 2.0: upload both folders; `server/home.php` is new.
+
+### Added
+- **Pages** instead of one long page: Home, Streamers, a page per streamer (tabs Recordings, Settings, Log), Search, Alerts, Status and Settings (AI, YouTube, Setup check, Account). Each has its own address, so back and bookmarks work ([dashboard.md](docs/dashboard.md#pages)).
+- **Home** with a greeting, the tiles, big buttons, who's live now, the newest alerts and Disk IO.
+- **Streamer pictures and banners** from Twitch, Kick and YouTube, refreshed once a day.
+- **Preview pictures** of recordings (a frame from the video) in the recordings list.
+- **Status page:** each part of the recorder now and over the last 60 days, with incidents from the alerts ([dashboard.md](docs/dashboard.md#status)).
+- **Face cam Shorts:** a Short can put the streamer's face cam on top and the game below. Claude finds the face cam once per streamer from one picture; you can draw it yourself on the streamer's Settings tab ([dashboard.md](docs/dashboard.md#face-cam-for-shorts)).
+- Footer with the copyright line and the back-to-top button on the right.
+
+### Changed
+- Less common actions of a recording (delete, keep video, scan, upload …) are under a **⋯** button; Play and Text stay visible.
+- Setup check is a settings page instead of a pop-up.
+
 ## [2.0.0] - 2026-11-28
 
 The biggest update so far: more platforms, everything searchable, and much more from the AI summary. Updating from 1.x: upload both folders as usual; the new files are listed in [install-webserver.md](docs/install-webserver.md#updating). Your streamers, recordings, settings and keys stay as they are.
@@ -340,6 +357,7 @@ First public release.
 - **PC tools:** a stand-alone player and a YouTube folder uploader.
 - **Documentation** for web servers and local installs, configuration, security and troubleshooting.
 
+[2.1.0]: https://github.com/LandonGam3r/stream-recorder/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/LandonGam3r/stream-recorder/compare/v1.8.6...v2.0.0
 [1.8.6]: https://github.com/LandonGam3r/stream-recorder/compare/v1.8.5...v1.8.6
 [1.8.5]: https://github.com/LandonGam3r/stream-recorder/compare/v1.8.4...v1.8.5

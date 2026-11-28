@@ -46,6 +46,19 @@ same(clip_request($d, 9, 'clip', ''), 'That clip is not in the summary anymore.'
 $cl = json_decode(file_get_contents("$d/clips.json"), true);
 same([count($cl), $cl[0]['start'], $cl[0]['end'], $cl[1]['upload']], [2, 590, 630, 'main'], 'clips.json');
 check(preg_match('/^[a-f0-9]{8}$/', $cl[0]['id']) === 1, 'clip id');
+same([$cl[0]['layout'], $cl[1]['layout']], ['center', 'center'], 'a Short uses the middle of the picture unless asked');
+same(clip_request($d, 1, 'short', '', 'facecam'), null, 'a face-cam Short is queued');
+same(json_decode(file_get_contents("$d/clips.json"), true)[2]['layout'], 'facecam', 'with its layout');
+
+// Face cam box: fractions inside the picture, not too small.
+same(facecam_valid(['x' => 0.7, 'y' => 0.05, 'w' => 0.25, 'h' => 0.3]), ['x' => 0.7, 'y' => 0.05, 'w' => 0.25, 'h' => 0.3], 'face cam box');
+same(facecam_valid(['x' => 0.9, 'y' => 0, 'w' => 0.3, 'h' => 0.3]), null, 'a box past the edge is refused');
+same(facecam_valid(['x' => 0.1, 'y' => 0.1, 'w' => 0.01, 'h' => 0.3]), null, 'a sliver is refused');
+same(facecam_valid(['x' => 'a', 'y' => 0, 'w' => 0.3, 'h' => 0.3]), null, 'not numbers');
+same(facecam_valid(null), null, 'no box');
+put(dirname($d) . '/.facecam.json', json_encode(['box' => ['x' => 0.7, 'y' => 0.05, 'w' => 0.25, 'h' => 0.3]]));
+same(facecam_box(dirname($d))['w'], 0.25, 'the streamer\'s face cam is read');
+@unlink(dirname($d) . '/.facecam.json');
 
 // Questions: the material is fitted and marked as material.
 put("$d/meta.json", json_encode(['title' => 'Raid night', 'video_start' => '2026-11-27 20:00:00.000', 'recorded_seconds' => 3600]));
