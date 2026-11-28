@@ -66,8 +66,20 @@ Then Kick chat came in, YouTube recorded, and the keys were back.
 - **Landon** set the direction, chose between options, and tested every version on his real server with real streams. His bug reports came with logs and screenshots, which made most fixes quick.
 - **Claude** wrote the code, built a test setup with stand-in servers, and kept the documentation in step with every change. By 2.0.0 there were about 250 automated checks, run on every commit.
 - **Nothing was built without a go.** Bigger changes started as a written plan with the decisions that needed making; small findings were fixed straight away.
+- **Speed.** Landon worked in software development ten years ago; he reckons a project like this would have taken him months back then.
 - **Plain language** in the dashboard and the docs: what something does and what to do about it, without jargon.
 
-## After 2.0.0
+## Version 2.1: a new look (28 November, evening)
 
-The same day, the dashboard got a new look for 2.1: pages instead of one long page, pictures of the streamers, preview pictures of recordings, a status page with the last 60 days, and Shorts with the streamer's face cam on top. See the [changelog](../CHANGELOG.md) for what came next.
+With 2.0.0 out, the dashboard had become one very long page. Landon asked for ideas, and Claude drew a few screens of a redesign first, as a canvas to react to: a home page with big buttons, a card per streamer with their picture, a page per streamer, and a status page like the ones big websites have. Landon approved it the same evening, with his own additions: the copyright line in the footer and the back-to-top button kept.
+
+2.1 brought:
+- **Pages** instead of one long page, each with its own address, so the browser's back button works.
+- **Streamer pictures and banners** from Twitch, Kick and YouTube, and a **preview picture** of every recording.
+- **A status page** with 60 days of history per part of the recorder, and the overall status in the header: *All Systems Operational*, or yellow and red with what's wrong.
+- **Shorts with the streamer's face cam on top** and the game below. Claude looks at one picture of the stream to find the face cam, once per streamer; you can redraw the box by hand on the streamer's page.
+- **This story**, linked from the README.
+
+Landon then tested the new design side by side with the old one and sent a list: the header should follow the drawn concept more closely, the alerts card was too small, Twitch pictures didn't load, a sentence still pointed at a list that had moved to a tab, the footer button was a few pixels off, the page jumped on every refresh and closed whatever you had opened, and *Write now* for the weekly digest seemed to do nothing. His logs also showed a YouTube recording without sound: YouTube had offered a sharper picture-only version, and the recorder took it. All of it was fixed the same evening. Two of the causes are typical of software in general: the Twitch pictures were read one level too deep in the answer, and the digest worked fine but found no streams in the week it was asked about, without telling anyone.
+
+From here on, this story is updated with every release.

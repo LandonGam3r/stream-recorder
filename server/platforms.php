@@ -549,7 +549,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     if (!$yt) return null;
     $cache = (defined('RECORDINGS_DIR') ? RECORDINGS_DIR : sys_get_temp_dir()) . '/.ytdlp_hls.json';
     $c = json_decode((string)@file_get_contents($cache), true) ?: [];
-    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url'])) return $c[$videoId]['url'];
+    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url']) && ($c[$videoId]['v'] ?? 0) >= 2) return $c[$videoId]['url'];   // v2: picks a format with sound
     if (!empty($c[$videoId]['failed']) && $c[$videoId]['failed'] > time() - 300) {   // don't retry every few seconds
         $GLOBALS['ytdlpProblem'] = 'yt-dlp failed a moment ago (' . ($c[$videoId]['why'] ?? '?') . ') - trying again in a few minutes';
         return null;
@@ -577,8 +577,12 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
         if (strpos((string)($f['protocol'] ?? ''), 'm3u8') === false || !preg_match('#^https://#', (string)($f['url'] ?? ''))) continue;
         $h = (int)($f['height'] ?? 0);
         if ($cap && $h > $cap) $h = -2 - $h / 10000;    // above the wanted quality: only if nothing else (the smallest then)
-        if (($f['vcodec'] ?? '') === 'none') $h = -1000;   // sound only: last choice
+        if (($f['vcodec'] ?? '') === 'none') $h = -1000000;   // sound only: last choice
+        elseif (($f['acodec'] ?? '') === 'none') $h -= 100000;   // picture without sound: only when there is nothing with sound
         if ($h > $bestH || $url === '') { $bestH = $h; $url = (string)$f['url']; }
+    }
+    if ($url !== '' && $bestH < -50000 && $bestH > -150000 && function_exists('logmsg') && !empty($GLOBALS['logFile'])) {
+        logmsg('YouTube offers this stream only as separate picture and sound - recording the picture without sound');
     }
     foreach (array_keys($c) as $k) if (($c[$k]['at'] ?? $c[$k]['failed'] ?? 0) < time() - 86400) unset($c[$k]);
     if ($url === '') {
@@ -591,7 +595,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
         @file_put_contents($cache, json_encode($c));
         return null;
     }
-    $c[$videoId] = ['at' => time(), 'url' => $url];
+    $c[$videoId] = ['at' => time(), 'url' => $url, 'v' => 2];
     @file_put_contents($cache, json_encode($c));
     return $url;
 }

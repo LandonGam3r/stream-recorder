@@ -125,7 +125,8 @@ function process_channel_images(): void
         if (!is_string($ch) || !preg_match(STREAMER_KEY_RE, $ch)) continue;
         $j = json_decode((string)@file_get_contents(RECORDINGS_DIR . "/$ch/.images.json"), true) ?: [];
         $age = time() - (int)($j['at'] ?? 0);
-        if ($age > 86400 && ($oldest === null || $age > $oldest[1])) $oldest = [$ch, $age];
+        $due = empty($j['avatar']) && (int)($j['v'] ?? 0) < 2 ? 0 : 86400;   // no picture yet from an older version: try again now
+        if ($age > $due && ($oldest === null || $age > $oldest[1])) $oldest = [$ch, $age];
     }
     if ($oldest) channel_images_fetch($oldest[0]);
 }
@@ -140,7 +141,7 @@ function channel_images_fetch(string $ch): void
     $code = 0;
     if ($P['platform'] === 'twitch') {
         $j = gql('query($l: String!) { user(login: $l) { profileImageURL(width: 300) bannerImageURL } }', ['l' => $P['name']], false, $code);
-        $u = $j['data']['user'] ?? null;
+        $u = $j['user'] ?? null;   // gql() returns the data part already
         $urls = ['avatar' => (string)($u['profileImageURL'] ?? ''), 'banner' => (string)($u['bannerImageURL'] ?? '')];
     } elseif ($P['platform'] === 'kick') {
         $k = kick_channel($P['name'], $code);
@@ -152,7 +153,7 @@ function channel_images_fetch(string $ch): void
         if (preg_match('/"banner":\{[^{]*?"(?:imageBannerViewModel|image)"?:?\{?[^}]*?"url":"(https:\/\/yt3\.googleusercontent\.com\/[^"]+)"/', $html, $m)
             || preg_match('/"url":"(https:\/\/yt3\.googleusercontent\.com\/[^"]+=w1060[^"]*)"/', $html, $m)) $urls['banner'] = str_replace('&', '&', $m[1]);
     }
-    $info = ['at' => time()];
+    $info = ['at' => time(), 'v' => 2];
     foreach (['avatar' => 256, 'banner' => 1280] as $kind => $w) {
         $info[$kind] = false;
         if (!preg_match('#^https://#', $urls[$kind])) { @unlink("$dir/.$kind"); continue; }

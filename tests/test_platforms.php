@@ -48,3 +48,23 @@ same($segs[1]['ad'], true, 'ad segment');
 same($segs[2]['ad'], false, 'untitled segment (Kick/YouTube) is not an ad');
 check(abs($segs[0]['pdt'] - (strtotime('2026-11-27T10:00:00Z') + 0.5)) < 0.01, 'program date-time with milliseconds');
 same($ended, true, 'end of stream');
+
+// yt-dlp: a format with picture and sound wins over a taller one without sound.
+if (!defined('YTDLP_PATH') && exec_available()) {
+    $bin = temp_dir() . '/ytbin';
+    mkdir($bin);
+    $fmt = [
+        ['protocol' => 'm3u8_native', 'url' => 'https://v.example/720-nosound.m3u8', 'height' => 720, 'vcodec' => 'avc1', 'acodec' => 'none'],
+        ['protocol' => 'm3u8_native', 'url' => 'https://v.example/480-sound.m3u8', 'height' => 480, 'vcodec' => 'avc1', 'acodec' => 'mp4a'],
+        ['protocol' => 'm3u8_native', 'url' => 'https://v.example/360-sound.m3u8', 'height' => 360, 'vcodec' => 'avc1', 'acodec' => 'mp4a'],
+        ['protocol' => 'm3u8_native', 'url' => 'https://v.example/audio.m3u8', 'vcodec' => 'none', 'acodec' => 'mp4a'],
+    ];
+    file_put_contents("$bin/fake-yt-dlp", "#!/bin/sh\ncat " . escapeshellarg("$bin/out.json") . "\n");
+    file_put_contents("$bin/out.json", json_encode(['formats' => $fmt]));
+    chmod("$bin/fake-yt-dlp", 0755);
+    define('YTDLP_PATH', "$bin/fake-yt-dlp");
+    same(youtube_ytdlp_hls('abcdefghijk', true), 'https://v.example/480-sound.m3u8', 'yt-dlp: the best format with sound');
+    file_put_contents("$bin/out.json", json_encode(['formats' => [$fmt[0], $fmt[3]]]));
+    same(youtube_ytdlp_hls('abcdefghijk', true), 'https://v.example/720-nosound.m3u8', 'yt-dlp: picture without sound only when nothing has both');
+    @unlink(RECORDINGS_DIR . '/.ytdlp_hls.json');
+}

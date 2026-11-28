@@ -15,7 +15,7 @@ Since 2.1 the dashboard has pages, in the menu at the top:
 
 | Page | What's on it |
 |---|---|
-| **Home** | A greeting with what's going on, the tiles, big buttons (*Streamers & recordings*, *Add a streamer*, *Search everything*), who is live now, the newest alerts and the Disk IO graph. |
+| **Home** | A greeting with what's going on, the tiles, big buttons (*Streamers & recordings*, *Add a streamer*, *Search everything*), who is live now (only while someone is), the newest alerts next to the Disk IO graph. |
 | **Streamers** | A card per streamer with their picture, platform, number of recordings and status. Filter by *Live*, *On*, *Off* or platform; add a streamer at the top. Click a card to open the streamer's page. |
 | **Streamer page** | The streamer's banner and picture, the on/off switch, and three tabs: **Recordings** (with a preview picture of each), **Settings** (YouTube account, Twitch login, PC scan, storage, face cam for Shorts, remove) and **Log**. Less common actions of a recording are under its **⋯** button. |
 | **Search** | [Search all recordings](#search). |
@@ -24,10 +24,10 @@ Since 2.1 the dashboard has pages, in the menu at the top:
 
 Each page has its own address (`#streamers`, `#s/name/settings`, `#status` …), so the browser's back button and bookmarks work. Streamer pictures and banners are fetched from Twitch, Kick or YouTube once a day.
 
-**Header:** the menu, the Twitch token and cron chips, **Guides** and **Log out**.
+**Header:** the name, the overall status, and the menu with **Guides** and **Log out**.
+- **Status:** *All Systems Operational* in green when everything works. It turns yellow when a part has trouble (for example *Kick Degraded*) and red when something needs attention (for example *Recorder Not Running* when the cron job stopped for 3 minutes, or a Twitch login that stopped working). Click it for the [status page](#status); hover for which parts.
 - **Guides** opens these guides inside the dashboard: pick one at the top; links between them work. They're fetched from GitHub for your version and kept on the server for a day (no internet from the server: read them on GitHub).
-- **Twitch token**: working, not working, or not set (hover for details). Only relevant if you use the [token](twitch-token.md).
-- **Cron**: when the recorder last ran. It turns red when there has been no run for 3 minutes (the cron job or start script stopped).
+- **Log out** asks first, so a stray click doesn't end your login.
 
 **Footer:** links to Setup check, Guides and Status, the version and when the page was last updated; on the right the copyright line and the ↑ button that brings you back to the top.
 
@@ -179,7 +179,7 @@ Everything that was written down about a recording, on one page that loads insta
 The **AI summaries** card holds the API key for Claude, the model, and whether every stream is summarised automatically and with pictures. It shows whether the key works and what the summaries have cost so far. Under *Also*:
 - **YouTube chapters** and **Thumbnail on YouTube**: from the summary, Claude picks chapters for the description and the best picture plus a few words for the thumbnail.
 - **Live check-ins** on the streamer's card while they're live.
-- **Weekly digest**: every Monday, last week's streams in one overview.
+- **Weekly digest**: every Monday, last week's streams in one overview. *Write last week's now* and *This week so far* ask for one by hand; the line next to the buttons says when Claude is writing it and what came of it (for example *no recorded streams in that week*). The digests are the week buttons in the same place.
 
 Under a summary, **Clips Claude picked** lists the best moments: *Cut clip* makes an MP4 of it on the server, *Make Short* a vertical version for YouTube Shorts (with the streamer's [face cam](#face-cam-for-shorts) on top, or the middle of the picture), and either can be uploaded to a YouTube account. Step-by-step setup, costs and the free alternative are in [docs/ai-summary.md](ai-summary.md).
 

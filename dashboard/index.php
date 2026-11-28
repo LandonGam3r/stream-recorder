@@ -709,7 +709,8 @@ function ai_status(float $spent): array
     return ['available' => true, 'settings' => summary_settings(REC_DIR), 'key' => summary_key_status(REC_DIR),
         'models' => $models, 'spent' => round($spent, 4), 'extras' => function_exists('ai_extras_prompt'),
         'digests' => array_slice($digests, 0, 12), 'digest_pending' => is_file(REC_DIR . '/recordings/.digests/.again'),
-        'last_week' => date('o-\WW', strtotime('-7 days'))];
+        'digest_last' => read_json(REC_DIR . '/recordings/.digests/.last.json') ?: null,
+        'last_week' => date('o-\WW', strtotime('-7 days')), 'this_week' => date('o-\WW')];
 }
 
 /** Chapters, clips, thumbnail and questions of a recording for the dashboard, or null. */
@@ -1958,7 +1959,8 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .foot-chip { font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
   .foot-chip a { color: var(--text); text-decoration: none; }
   .foot-chip a:hover { text-decoration: underline; }
-  .act.totop { font-size: 15px; line-height: 1; padding: 6px 11px; }
+  .act.totop { font-size: 15px; line-height: 1; padding: 0; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+  .foot-chip { line-height: 18px; box-sizing: border-box; height: 32px; display: inline-flex; align-items: center; }
   /* AI summary */
   .aibody { padding: 12px 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: 13px; }
   .aibody p { margin: 0; color: var(--muted); }
@@ -2302,8 +2304,10 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .bigtile:hover { border-color: #5b4fb0; transform: translateY(-1px); }
   .bigtile b { font-size: 18px; } .bigtile span { color: var(--muted); font-size: 13px; }
   .bigtile svg { color: #7ee0b4; } .bigtile.main { background: #1d1838; border-color: #3a3170; } .bigtile.main svg { color: #b3a6ff; } .bigtile.main span { color: #b6b1d6; }
-  .homerow { display: flex; flex-wrap: wrap; gap: 14px; }
-  #liveNow { flex: 999 1 520px; min-width: 0; } #alertsMini { flex: 1 1 320px; min-width: 0; }
+  .homerow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+  .homerow > div { min-width: 0; display: flex; flex-direction: column; } .homerow > div > *, #io > .card.io, #alertsMini > .panel { flex: 1 1 auto; margin: 0; }
+  #liveNow:empty { display: none; }
+  @media (max-width: 900px) { .homerow { grid-template-columns: minmax(0, 1fr); } }
   .liverow { display: flex; gap: 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
   .panel a.liverow { color: var(--text); font-size: 14px; }
   .liverow:hover b { text-decoration: underline; }
@@ -2393,24 +2397,43 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
 .fcrect { position: absolute; border: 2px solid #8b7cf6; box-shadow: 0 0 0 9999px rgba(0,0,0,.45); border-radius: 4px; pointer-events: none; }
 .fcrect.draft { border-style: dashed; border-color: #f5c451; }
 .fcrow { display: flex; gap: 8px; flex-wrap: wrap; }
+.hleft { display: flex; align-items: center; gap: 14px; flex: 1 1 auto; min-width: 0; }
+.syspill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px; font-size: 12.5px; text-decoration: none; white-space: nowrap;
+  background: rgba(142,147,163,.12); color: #b8bcc8; border: 1px solid transparent; }
+.syspill .sdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.syspill.ok { background: rgba(60,207,145,.12); color: #7ee0b4; }
+.syspill.warn { background: rgba(245,196,81,.13); color: #f5c451; border-color: rgba(245,196,81,.3); }
+.syspill.bad { background: rgba(240,90,90,.14); color: #ff8a8a; border-color: rgba(240,90,90,.35); }
+.syspill:hover { filter: brightness(1.15); }
+header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center; }
+.mainnav .logout { margin-left: 8px; background: transparent; color: #ff9b9b; border: 1px solid rgba(240,90,90,.45); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
+.mainnav .logout:hover { background: rgba(240,90,90,.12); }
+.reader.confirmbox { align-items: center; padding: 24px; }
+.confirmbox .rbox.small { width: min(420px, 100%); height: auto; padding: 22px; border-radius: 12px; display: block; }
+.confirmbox h3 { margin: 0 0 8px; }
+.confirmbox .crow { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+.act.danger { color: #fff; background: #c24545; border-color: #c24545; }
+@media (max-width: 760px) {
+  .hleft { flex-basis: 100%; justify-content: space-between; }
+  header .mainnav { justify-content: flex-start; }
+}
 </style>
 </head>
 <body>
 <header>
-  <a class="brand" href="#home"><img src="<?= htmlspecialchars(FAVICON) ?>" alt=""><span>Stream Recorder™</span></a>
+  <div class="hleft">
+    <a class="brand" href="#home"><img src="<?= htmlspecialchars(FAVICON) ?>" alt=""><span>Stream Recorder™</span></a>
+    <a class="syspill" id="sysPill" href="#status" title="Open the status page"><span class="sdot"></span><span id="sysText">Checking…</span></a>
+  </div>
   <nav class="mainnav" aria-label="Pages">
     <a href="#home" data-nav="home">Home</a>
     <a href="#streamers" data-nav="streamers">Streamers</a>
     <a href="#search" data-nav="search">Search</a>
     <a href="#status" data-nav="status">Status</a>
     <a href="#settings" data-nav="settings">Settings</a>
+    <a href="#" id="guideBtn" title="The guides: setting up, using the dashboard, Kick and YouTube, AI, troubleshooting">Guides</a>
+    <button type="button" class="logout" id="logoutBtn" title="Log out in this browser (asks first)">Log out</button>
   </nav>
-  <div class="hstat">
-    <span class="chip" id="hToken"></span>
-    <span class="chip" id="hCron"></span>
-    <button class="act" id="guideBtn" title="The guides: setting up, using the dashboard, Kick and YouTube, AI, troubleshooting">Guides</button>
-    <button class="act" id="logoutBtn" title="Log out in this browser">Log out</button>
-  </div>
 </header>
 <main>
   <div class="err" id="err"></div>
@@ -2421,8 +2444,8 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     <div class="strip" id="strip"></div>
     <div class="bigtiles" id="bigTiles"></div>
     <div id="scanAsks"></div>
-    <div class="homerow"><div id="liveNow"></div><div id="alertsMini"></div></div>
-    <div id="io"></div>
+    <div id="liveNow"></div>
+    <div class="homerow"><div id="alertsMini"></div><div id="io"></div></div>
   </section>
 
   <section class="view" data-view="streamers">
@@ -2526,7 +2549,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       mid.append(el('div', 'subj', a.subject.replace(/^\[Recorder\]\s*/, '')));
       const meta = el('div', 'meta', a.channel || '');
       mid.append(meta);
-      const d = el('details'); d.append(el('summary', null, 'Details'), el('pre', null, a.body)); mid.append(d);
+      const d = el('details'); d.dataset.key = 'alert:' + a.id; d.append(el('summary', null, 'Details'), el('pre', null, a.body)); mid.append(d);
       row.append(mid);
       const t = Math.floor(new Date(a.time.replace(' ', 'T')).getTime() / 1000);
       row.append(el('div', 'when', isNaN(t) ? a.time : a.time.slice(5, 16).replace('-', '/')));
@@ -3322,7 +3345,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     u.r2.style.display = ai.extras ? '' : 'none';
     u.chap.checked = !!ai.settings.chapters; u.th.checked = !!ai.settings.thumbnail; u.ci.checked = !!ai.settings.checkins; u.dg.checked = !!ai.settings.digest;
     [u.chap, u.th, u.ci, u.dg].forEach(x => { x.disabled = !(k.set || k.pending); });
-    const dkey = JSON.stringify([ai.digests, ai.digest_pending, k.set]);
+    const dkey = JSON.stringify([ai.digests, ai.digest_pending, ai.digest_last, k.set]);
     if (ai.extras && dkey !== u.digestKey) {
       u.digestKey = dkey;
       u.digests.replaceChildren();
@@ -3336,11 +3359,19 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
         u.digests.append(b);
       });
       if (k.set) {
-        const now = el('button', 'act', ai.digest_pending ? 'Writing…' : (ai.digests.some(d => d.week === ai.last_week) ? 'Write last week\'s again' : 'Write last week\'s now'));
-        now.disabled = ai.digest_pending;
-        now.title = 'Claude writes the digest of last week (' + ai.last_week + ') within a minute or two';
-        now.onclick = async () => { try { await post('?aiextra=1', { op: 'digest_now', week: ai.last_week }); } catch (e) { alert(e.message); } await load(); };
-        u.digests.append(now);
+        const dl = ai.digest_last || {}, busy = ai.digest_pending || (dl.state === 'writing' && ai.digest_last.at > Date.now() / 1000 - 300);
+        const ask = (week, label, title) => {
+          const b = el('button', 'act', busy ? 'Writing…' : label); b.disabled = busy; b.title = title;
+          b.onclick = async () => { try { await post('?aiextra=1', { op: 'digest_now', week }); } catch (e) { alert(e.message); } await load(); };
+          u.digests.append(b);
+        };
+        ask(ai.last_week, ai.digests.some(d => d.week === ai.last_week) ? 'Write last week\'s again' : 'Write last week\'s now', 'Claude writes the digest of last week (' + ai.last_week + ') at the next cron run, in about a minute');
+        ask(ai.this_week, 'This week so far', 'A digest of this week until now (' + ai.this_week + '); the real one is still written when the week is over');
+        if (busy) u.digests.append(el('span', 'muted', 'Claude is writing the digest of ' + (dl.week || ai.last_week) + ' - it appears here in a minute or two.'));
+        else if (dl.state && dl.at > Date.now() / 1000 - 86400) {
+          const msg = { written: 'Done', none: 'Nothing written', failed: 'Failed' }[dl.state] || dl.state;
+          u.digests.append(el('span', dl.state === 'failed' ? 'del-err' : 'muted', msg + ' (' + dl.week + ', ' + ago(dl.at, Date.now() / 1000) + '): ' + dl.note + '.'));
+        }
       }
     }
     u.auto.parentNode.title = u.auto.disabled ? 'Needs an API key (automatic summaries are made by Claude on the server)' : 'After a stream (and after your PC-scan choice), Claude writes the summary';
@@ -3359,7 +3390,20 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   }
   $('#toTop').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   // ---- log out, and one-time notices
-  $('#logoutBtn').onclick = async () => { try { await post('?logout=1', { op: 'this' }); } catch (e) {} location.reload(); };
+  // Log out asks first, so a stray click doesn't end the login.
+  $('#logoutBtn').onclick = () => {
+    if (document.querySelector('.confirmbox')) return;
+    const ov = el('div', 'reader confirmbox'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const box = el('div', 'rbox small');
+    box.append(el('h3', null, 'Log out?'), el('p', 'muted', 'You will need the dashboard key to log in again in this browser. Other browsers stay logged in (Settings → Account has "log out everywhere").'));
+    const row = el('div', 'crow'), yes = el('button', 'act danger', 'Log out'), no = el('button', 'act', 'Cancel');
+    row.append(no, yes); box.append(row); ov.append(box);
+    const close = () => { ov.remove(); document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    no.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); }); document.addEventListener('keydown', esc);
+    yes.onclick = async () => { yes.disabled = true; try { await post('?logout=1', { op: 'this' }); } catch (e) {} location.reload(); };
+    document.body.append(ov); no.focus();
+  };
   function renderNotices(data) {
     const box = $('#notices'); box.replaceChildren();
     // A newer version on GitHub (once a day), and the two halves of this installation at different versions.
@@ -3580,7 +3624,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     show(start || 'readme');
     x.focus();
   }
-  $('#guideBtn').onclick = () => openGuides();
+  $('#guideBtn').onclick = e => { e.preventDefault(); openGuides(); };
 
   function renderScanAsks(data) {
     const box = $('#scanAsks'); box.replaceChildren();
@@ -3642,7 +3686,20 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     }
   }
 
+  // Re-drawing every 10 s must not move the page or close what's open: keep the height, the scroll position and open details.
+  let keepHeightTimer = null;
   function render(data) {
+    const m = document.querySelector('main'), y = window.scrollY;
+    const open = new Set();
+    const keyed = () => { const seen = {}; return [...m.querySelectorAll('details:not(.more)')].map(d => { const k0 = (d.dataset.key || ((d.querySelector('summary') || {}).textContent || '')); seen[k0] = (seen[k0] || 0) + 1; return [d, d.dataset.key || k0 + '#' + seen[k0]]; }); };
+    keyed().forEach(([d, k]) => { if (d.open) open.add(k); });
+    m.style.minHeight = m.offsetHeight + 'px';
+    renderPage(data);
+    keyed().forEach(([d, k]) => { if (open.has(k)) d.open = true; });
+    if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
+    clearTimeout(keepHeightTimer); keepHeightTimer = setTimeout(() => { m.style.minHeight = ''; }, 1500);
+  }
+  function renderPage(data) {
     lastData = data;
     renderMoments(data);
     renderAi(data);
@@ -3654,16 +3711,8 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     const now = data.now;
     const freshAlerts = renderAlerts(data.alerts, now);
     $('#updated').textContent = 'Updated ' + new Date(now * 1000).toLocaleTimeString() + ' · every 10 s';
-    const chip = (id, cls, k, v, title) => { const c = $(id); c.className = 'chip ' + cls; c.replaceChildren(el('span', 'dot'), el('span', 'k', k), el('span', null, v)); c.title = title; };
-    const tt = data.twitch_token;
-    if (tt) chip('#hToken', tt.status === 'valid' ? 'ok' : 'bad', 'Twitch token', tt.status === 'valid' ? 'working' : 'not working',
-      (tt.detail || '') + ' · checked ' + ago(tt.checked, now));
-    else chip('#hToken', 'warn', 'Twitch token', 'not set', 'No token: recording anonymously (ads are cut out)');
-    if (data.last_cron_age != null) {
-      const age = data.last_cron_age;
-      chip('#hCron', age > 180 ? 'bad' : 'ok', 'Cron', age > 180 ? 'stopped? ' + ago(now - age, now) : ago(now - age, now),
-        age > 180 ? 'No cron run for ' + Math.round(age / 60) + ' min - check the cron job or start script' : 'Last cron run ' + (data.last_cron || '').slice(0, 19));
-    }
+    const [sc, stext, stitle] = overallStatus(data);
+    $('#sysPill').className = 'syspill ' + sc; $('#sysText').textContent = stext; $('#sysPill').title = stitle + ' - open the status page';
 
     const strip = $('#strip'); strip.replaceChildren();
     const live = data.channels.filter(c => c.recording).length;
@@ -3778,7 +3827,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       if (plat.platform === 'twitch') set.append(yl, tl, pl, sl); else set.append(yl, pl, sl);
       if (c.listed) {
         if (pendingRemove === c.name) {
-          const w = el('span', 'rmconfirm', 'Remove ' + c.name + ' from the list?' + (c.recording_count ? ' Its recordings stay (delete them below).' : ''));
+          const w = el('span', 'rmconfirm', 'Remove ' + c.name + ' from the list?' + (c.recording_count ? ' Its ' + c.recording_count + ' recording' + (c.recording_count === 1 ? '' : 's') + ' stay on the server; delete them on the Recordings tab if you want them gone.' : ''));
           const y = el('button', 'act del sure', 'Remove'); y.onclick = () => streamerAction(c.name, { op: 'remove' });
           const n = el('button', 'act', 'Cancel'); n.onclick = () => { pendingRemove = null; render(lastData); };
           w.append(y, n); set.append(w);
@@ -3986,7 +4035,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     else if (a === 'settings') route = { view: 'settings', name: null, tab: route.tab, pane: ['ai', 'youtube', 'setup', 'account'].includes(b) ? b : 'ai' };
     else route = { view: ['home', 'streamers', 'search', 'alerts', 'status'].includes(a) ? a : 'home', name: null, tab: 'recordings', pane: route.pane };
   }
-  window.addEventListener('hashchange', () => { parseRoute(); openMenu = null; if (lastData) render(lastData); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => { parseRoute(); openMenu = null; if (lastData) render(lastData); document.querySelector('main').style.minHeight = ''; window.scrollTo(0, 0); });
   parseRoute();
   const PLAT_COLOR = { twitch: '#b3a6ff', kick: '#53fc18', youtube: '#ff6b6b' };
   const shortName = c => (c.platform || {}).name || c.name;
@@ -4033,8 +4082,9 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     big.children[1].addEventListener('click', () => setTimeout(() => $('#addName').focus(), 50));
     // Live now
     const ln = $('#liveNow'); ln.replaceChildren();
+    if (!live.length) { /* the card only shows while someone is live */ }
+    else {
     const lb = el('div', 'panel'); const lh = el('div', 'panelhead'); lh.append(el('b', null, 'Live now')); const all = el('a', null, 'All streamers'); all.href = '#streamers'; lh.append(all); lb.append(lh);
-    if (!live.length) lb.append(el('p', 'muted', data.channels.some(c => c.enabled) ? 'Nobody is live. Recording starts by itself when they go live.' : 'No streamer is switched on.'));
     live.forEach(c => {
       const row = el('a', 'liverow'); row.href = '#s/' + encodeURIComponent(c.name);
       const info = el('div', 'liveinfo');
@@ -4044,11 +4094,12 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       row.append(avatar(c, 52), info); lb.append(row);
     });
     ln.append(lb);
+    }
     // A few recent alerts
     const am = $('#alertsMini'); am.replaceChildren();
     const ab = el('div', 'panel'); const ah = el('div', 'panelhead'); ah.append(el('b', null, 'Alerts' + (freshAlerts ? ' · ' + freshAlerts + ' new' : ''))); const al = el('a', null, 'All ' + data.alerts.length); al.href = '#alerts'; ah.append(al); ab.append(ah);
     const ul = el('ul', 'minialerts');
-    data.alerts.slice(0, 4).forEach(a => { const li = el('li'); li.append(el('span', 'dot ' + a.level), el('span', null, a.subject.replace(/^\[Recorder\]\s*/, '')), el('span', 'muted small', ' ' + (a.time || '').slice(5, 16))); ul.append(li); });
+    data.alerts.slice(0, 6).forEach(a => { const li = el('li'); li.append(el('span', 'dot ' + a.level), el('span', null, a.subject.replace(/^\[Recorder\]\s*/, '')), el('span', 'muted small', ' ' + (a.time || '').slice(5, 16))); ul.append(li); });
     if (!data.alerts.length) ab.append(el('p', 'muted', 'No alerts.')); else ab.append(ul);
     am.append(ab);
   }
@@ -4163,6 +4214,20 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     return wrap;
   }
 
+  // One line for the whole recorder, in the header and on the status page.
+  function overallStatus(data) {
+    const st = data.status, age = data.last_cron_age;
+    if (age != null && age > 180) return ['bad', 'Recorder Not Running', 'No cron run for ' + Math.round(age / 60) + ' min: check the cron job or start script'];
+    if (!st || !st.now) return ['', 'Status Not Known Yet', 'The recorder notes the status every minute (needs home.php)'];
+    const ids = Object.keys(st.parts).filter(id => st.now[id]);
+    const bad = ids.filter(id => st.now[id][0] === 'bad'), warn = ids.filter(id => st.now[id][0] === 'warn');
+    const names = l => l.map(id => st.parts[id]).join(', ');
+    if (bad.length) return ['bad', bad.length === 1 ? titleCase(st.parts[bad[0]]) + ' Needs Attention' : bad.length + ' Systems Need Attention', names(bad) + (warn.length ? '; also ' + names(warn) : '')];
+    if (warn.length) return ['warn', warn.length === 1 ? titleCase(st.parts[warn[0]]) + ' Degraded' : 'Partially Degraded Service', names(warn)];
+    return ids.length ? ['ok', 'All Systems Operational', 'Everything works'] : ['', 'Collecting the First Minutes…', ''];
+  }
+  function titleCase(t) { return String(t).replace(/(^|[\s(])([a-z])/g, (m, a, b) => a + b.toUpperCase()); }
+
   function renderStatus(data) {
     const box = $('#statusPage'); box.replaceChildren();
     const st = data.status;
@@ -4172,7 +4237,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     const bad = ids.filter(id => now[id][0] === 'bad'), warn = ids.filter(id => now[id][0] === 'warn');
     const sum = el('div', 'sbanner-status ' + (bad.length ? 'bad' : warn.length ? 'warn' : 'ok'));
     sum.append(el('span', 'sdot'), el('b', null, bad.length ? (bad.length === 1 ? st.parts[bad[0]] + ' needs attention' : bad.length + ' parts need attention')
-      : warn.length ? 'Mostly working · ' + warn.map(id => st.parts[id]).join(', ') + ' had a hiccup' : ids.length ? 'All systems working' : 'Collecting the first minutes…'),
+      : warn.length ? 'Mostly Working · ' + warn.map(id => st.parts[id]).join(', ') + ' had a hiccup' : ids.length ? 'All Systems Operational' : 'Collecting the First Minutes…'),
       el('span', 'muted small', st.at ? 'checked ' + ago(st.at, data.now) : ''));
     box.append(sum);
     const days = Object.keys(st.days || {}).sort();

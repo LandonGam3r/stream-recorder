@@ -297,8 +297,14 @@ function scan_check_audio_job(string $dir, array $s): void
             logmsg(sprintf('PC scan: sound ready for %s (%d pieces, %s) - the scan can start on your PC', basename($dir), count($parts), gmdate('H:i:s', (int)$secs)));
         } else {
             $err = trim((string)@file_get_contents("$a/ffmpeg.log", false, null, max(0, (int)@filesize("$a/ffmpeg.log") - 400)));
-            $why = $parts ? "ffmpeg ended with code $code" : 'the recording has no sound track';
-            if ($err !== '') $why .= ': ' . preg_replace('/\s+/', ' ', $err);
+            if (!$parts && strpos($err, 'matches no streams') !== false) {
+                // Nothing to listen to: say so plainly instead of ffmpeg's words.
+                $why = 'this recording has no sound, so there is nothing to scan. The stream was recorded without its sound track'
+                    . ((json_decode((string)@file_get_contents("$dir/meta.json"), true)['platform'] ?? '') === 'youtube' ? ' (YouTube gave only the picture; fixed in 2.1, new recordings have sound).' : '.');
+            } else {
+                $why = $parts ? "ffmpeg ended with code $code" : 'the recording has no sound track';
+                if ($err !== '') $why .= ': ' . preg_replace('/\s+/', ' ', $err);
+            }
             scan_update($dir, function (array &$x) use ($why) { $x['state'] = 'failed'; $x['error'] = $why; $x['updated'] = time(); });
             logmsg('PC scan: preparing the sound failed for ' . basename($dir) . ": $why");
         }

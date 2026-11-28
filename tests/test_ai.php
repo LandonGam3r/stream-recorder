@@ -74,3 +74,16 @@ check(ai_holds_upload($d, time() - 60), 'waits while the summary is being made')
 check(!ai_holds_upload($d, time() - 7300), 'gives up after 2 hours');
 put("$d/ai_summary.json", json_encode(['state' => 'done']));
 check(!ai_holds_upload($d, time()), 'no wait once the summary is done');
+
+// Weekly digest: a week without streams says so (for the dashboard), and a week in progress is not marked done.
+$GLOBALS['logFile'] = temp_dir() . '/digest.log';
+$dg = RECORDINGS_DIR . '/.digests';
+same(ai_digest('2001-W02', true), null, 'digest of an empty past week');
+$last = json_decode((string)@file_get_contents("$dg/.last.json"), true);
+same([$last['week'] ?? null, $last['state'] ?? null], ['2001-W02', 'none'], 'digest: "no streams" is reported');
+check(is_file("$dg/2001-W02.none"), 'digest: an empty past week is not tried again');
+$thisWeek = date('o-\WW');
+ai_digest($thisWeek, true);
+check(!is_file("$dg/$thisWeek.none"), 'digest: an empty week in progress can still be written later');
+foreach (glob("$dg/{*,.last.json}", GLOB_BRACE) ?: [] as $f) @unlink($f);
+@rmdir($dg);

@@ -14,10 +14,19 @@ A new look: the dashboard is now made of pages, with a status page and pictures 
 - **Status page:** each part of the recorder now and over the last 60 days, with incidents from the alerts ([dashboard.md](docs/dashboard.md#status)).
 - **Face cam Shorts:** a Short can put the streamer's face cam on top and the game below. Claude finds the face cam once per streamer from one picture; you can draw it yourself on the streamer's Settings tab ([dashboard.md](docs/dashboard.md#face-cam-for-shorts)).
 - Footer with the copyright line and the back-to-top button on the right.
+- **Status in the header:** *All Systems Operational*, or yellow/red with what has trouble; click it for the status page. It replaces the Twitch token and cron chips.
+- **Weekly digest:** *This week so far*, and a line that says when Claude is writing a digest and what came of it (a week without recordings used to give no answer at all).
 
 ### Changed
 - Less common actions of a recording (delete, keep video, scan, upload …) are under a **⋯** button; Play and Text stay visible.
 - Setup check is a settings page instead of a pop-up.
+- The menu is on the right and includes **Guides** and **Log out**; Log out asks first.
+- Home: *Live now* only shows while someone is live, across the whole width; the alerts sit next to Disk IO.
+- Refreshing every 10 seconds no longer moves the page or closes an alert's details.
+
+### Fixed
+- **YouTube recordings without sound.** YouTube also lists picture-only versions of a live stream, and the recorder picked the sharpest one. It now picks the best version with sound (and says so in the log when there is none). The PC scan of such a recording now says plainly that there is no sound to scan.
+- **Twitch profile pictures and banners** didn't load (the answer was read one level too deep). Streamers without a picture are tried again right away after updating.
 
 ## [2.0.0] - 2026-11-28
 
