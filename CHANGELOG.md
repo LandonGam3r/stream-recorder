@@ -26,6 +26,7 @@ A new look: the dashboard is now made of pages, with a status page and pictures 
 
 ### Fixed
 - **YouTube recordings without sound.** YouTube also lists picture-only versions of a live stream, and the recorder picked the sharpest one. It now picks the best version with sound. Streams that YouTube only sends as separate picture and sound are recorded with both: each few-second piece is joined by ffmpeg while recording. The PC scan of an older recording without sound now says plainly that there is nothing to scan.
+- **yt-dlp could trigger a host's security warning.** The recommended `yt-dlp_linux` file unpacks itself and runs from a folder in your account every time it starts, which a host's security scanner reported as a suspicious process. The recorder now runs the plain `yt-dlp` file with the server's Python instead (found by itself, or `YTDLP_PYTHON`), Setup check marks `yt-dlp_linux` red with what to do, and `YTDLP = false` switches yt-dlp off entirely. If yt-dlp ever hangs, it is stopped after 90 seconds on more servers.
 - **Catching up a long backlog froze the dashboard status.** YouTube can offer the last 40 minutes or more of a stream. The first run downloaded all of it in one go: meanwhile the streamer showed *No sign of life*, the next runs couldn't take over, chat wasn't read and switching off took minutes. The backlog is now fetched in short bursts in between all of that.
 - **Twitch profile pictures and banners** didn't load (the answer was read one level too deep). Streamers without a picture are tried again right away after updating.
 

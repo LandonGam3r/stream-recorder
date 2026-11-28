@@ -594,8 +594,13 @@ function setup_checks(): array
                 : 'not set: needed for the Twitch login, YouTube uploads and the Claude API key. Use the cron line below.'))];
         $c[] = ['id' => 'ffmpeg', 'ok' => !empty($st['ffmpeg']), 'title' => 'ffmpeg',
             'detail' => !empty($st['ffmpeg']) ? 'found (' . $st['ffmpeg'] . '): MP4s, clips, thumbnails, gap repair.' : 'not found' . (!empty($st['ffmpeg_problem']) ? ' (' . $st['ffmpeg_problem'] . ')' : '') . ': recordings stay .ts files. See "ffmpeg" in the installation guide.'];
-        $c[] = ['id' => 'ytdlp', 'ok' => !empty($st['ytdlp']) ? true : null, 'title' => 'yt-dlp (only for YouTube Live)',
-            'detail' => !empty($st['ytdlp']) ? 'found (' . $st['ytdlp'] . '): YouTube video comes through yt-dlp.' : 'not there. YouTube often refuses its live video to servers without it; see docs/platforms.md. Not needed for Twitch and Kick.'];
+        $yk = $st['ytdlp_kind'] ?? null;
+        if (!empty($st['ytdlp_off'])) $yd = [null, 'switched off (YTDLP = false in config.php): YouTube Live records the chat, and the video only when YouTube gives it without yt-dlp.'];
+        elseif (empty($st['ytdlp'])) $yd = [null, 'not there. YouTube often refuses its live video to servers without it; see docs/platforms.md. Not needed for Twitch and Kick.'];
+        elseif ($yk === 'onefile') $yd = [false, 'found (' . $st['ytdlp'] . '), but it is the yt-dlp_linux file: it unpacks itself every time it runs, which shared hosts\' security scanners can report as a suspicious process. Replace it with the file called "yt-dlp" (it runs with the server\'s Python); see docs/platforms.md.'];
+        elseif ($yk === 'python' && empty($st['ytdlp_python'])) $yd = [false, 'found (' . $st['ytdlp'] . '), but it needs Python 3.10 or newer and none was found on the server. Ask your host which Python is available and set YTDLP_PYTHON in config.php, or see docs/platforms.md.'];
+        else $yd = [true, 'found (' . $st['ytdlp'] . ($yk === 'python' ? ', runs with ' . $st['ytdlp_python'] : '') . '): YouTube video comes through yt-dlp.'];
+        $c[] = ['id' => 'ytdlp', 'ok' => $yd[0], 'title' => 'yt-dlp (only for YouTube Live)', 'detail' => $yd[1]];
         $c[] = ['id' => 'font', 'ok' => !empty($st['ext']['gd']) && !empty($st['ext']['font']) ? true : null, 'title' => 'Thumbnail text',
             'detail' => empty($st['ext']['gd']) ? 'PHP\'s GD with FreeType is missing: AI thumbnails come without text.' : (empty($st['ext']['font']) ? 'no font found: AI thumbnails come without text (see THUMBNAIL_FONT in config.example.php).' : 'GD and a font are there.')];
     }

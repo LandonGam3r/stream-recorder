@@ -57,6 +57,8 @@ foreach ([
     'LOG_MAX_MB'              => 5,
     'MOMENTS_QUOTE_CHAT'      => true,
     'GAP_REPAIR'              => true,
+    'YTDLP'                   => true,
+    'YTDLP_PYTHON'            => '',
     'DEBUG'                   => false,
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
@@ -2766,7 +2768,9 @@ function run_manager(): void
         'exec' => exec_available(), 'ffmpeg' => exec_available() ? (find_ffmpeg() ?: null) : null, 'ffmpeg_problem' => $GLOBALS['ffmpegProblem'] ?? null,
         'ext' => ['curl' => extension_loaded('curl'), 'openssl' => extension_loaded('openssl'), 'mbstring' => extension_loaded('mbstring'),
             'gd' => function_exists('imagettftext'), 'font' => function_exists('ai_font') && ai_font() !== null],
-        'gap_repair' => GAP_REPAIR, 'secrets_unreadable' => secrets_unreadable($rk), 'ytdlp' => function_exists('find_ytdlp') ? find_ytdlp() : null]));
+        'gap_repair' => GAP_REPAIR, 'secrets_unreadable' => secrets_unreadable($rk), 'ytdlp' => function_exists('find_ytdlp') ? find_ytdlp() : null,
+        'ytdlp_kind' => function_exists('ytdlp_kind') && find_ytdlp() ? ytdlp_kind() : null, 'ytdlp_off' => !YTDLP,
+        'ytdlp_python' => function_exists('ytdlp_kind') && find_ytdlp() && ytdlp_kind() === 'python' ? ytdlp_python() : null]));
     if (!exec_available()) {
         $st = load_state();
         if (empty($st['exec_alerted'])) {

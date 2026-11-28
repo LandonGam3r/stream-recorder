@@ -534,6 +534,7 @@ function find_ytdlp(): ?string
     static $found = false;
     if ($found !== false) return $found;
     $found = null;
+    if (defined('YTDLP') && !YTDLP) { $GLOBALS['ytdlpProblem'] = 'yt-dlp is switched off (YTDLP = false in config.php)'; return null; }
     if (!function_exists('exec_available') || !exec_available()) { $GLOBALS['ytdlpProblem'] = 'PHP exec() is not available'; return null; }
     $base = __DIR__;
     foreach (array_filter([defined('YTDLP_PATH') ? (string)YTDLP_PATH : '', "$base/bin/yt-dlp", '/usr/local/bin/yt-dlp', '/usr/bin/yt-dlp']) as $c) {
@@ -541,6 +542,51 @@ function find_ytdlp(): ?string
     }
     if (!$found) $GLOBALS['ytdlpProblem'] = 'no yt-dlp at bin/yt-dlp - see docs/platforms.md';
     return $found;
+}
+
+/**
+ * Which kind of yt-dlp file it is: 'python' (the "yt-dlp" release file, a Python zip app), 'onefile' (yt-dlp_linux:
+ * a program that unpacks itself every time it starts) or 'program' (any other program, e.g. one installed by the system).
+ */
+function ytdlp_kind(): ?string
+{
+    $f = find_ytdlp();
+    return $f === null ? null : ytdlp_kind_of($f);
+}
+
+function ytdlp_kind_of(string $f): string
+{
+    $head = (string)@file_get_contents($f, false, null, 0, 4096);
+    if (strncmp($head, '#!', 2) === 0 && strpos((string)@file_get_contents($f, false, null, 0, 65536), "PK\x03\x04") !== false) return 'python';
+    if (strncmp($head, "\x7FELF", 4) === 0) {
+        // PyInstaller one-file programs carry their packed Python at the end ("MEI" cookie).
+        $size = (int)@filesize($f);
+        $tail = (string)@file_get_contents($f, false, null, max(0, $size - 4096));
+        if (strpos($tail, "MEI\x0C\x0B\x0A\x0B\x0E") !== false) return 'onefile';
+    }
+    return 'program';
+}
+
+/** A Python 3.10+ to run the "yt-dlp" zip app with (YTDLP_PYTHON, then the usual places), or null. */
+function ytdlp_python(): ?string
+{
+    static $py = false;
+    if ($py !== false) return $py;
+    $py = null;
+    $list = defined('YTDLP_PYTHON') && YTDLP_PYTHON !== '' ? [(string)YTDLP_PYTHON] : [];
+    foreach (array_merge(glob('/opt/alt/python3*/bin/python3*') ?: [], ['/usr/local/bin/python3', '/usr/bin/python3.13', '/usr/bin/python3.12', '/usr/bin/python3.11', '/usr/bin/python3.10', '/usr/bin/python3']) as $c) {
+        if (preg_match('#/python3(\.\d+)?$#', $c)) $list[] = $c;
+    }
+    $seen = [];
+    foreach ($list as $c) {
+        if (isset($seen[$c]) || !@is_file($c) || !@is_executable($c)) continue;
+        $seen[$c] = 1;
+        $out = [];
+        @exec(escapeshellarg($c) . ' -c ' . escapeshellarg('import sys; print("%d.%d" % sys.version_info[:2])') . ' 2>/dev/null', $out);
+        if (preg_match('/^3\.(\d+)$/', trim($out[0] ?? ''), $m) && (int)$m[1] >= 10) { $py = $c; return $py; }
+    }
+    $GLOBALS['ytdlpProblem'] = 'the "yt-dlp" file needs Python 3.10 or newer, and none was found (set YTDLP_PYTHON in config.php)';
+    return null;
 }
 
 /** A working HLS address for a live YouTube video from yt-dlp, cached for 2 hours per video; null without yt-dlp or on failure. */
@@ -560,13 +606,24 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
         return null;
     }
     $bin = dirname($yt);
-    // yt-dlp_linux unpacks itself into a temporary folder and runs from there. Shared hosts often forbid running
-    // programs from /tmp ("failed to map segment from shared object"), so give it a folder of its own.
+    $kind = ytdlp_kind();
+    $run = escapeshellarg($yt);
+    if ($kind === 'python') {
+        // The "yt-dlp" release file: a Python zip app, run by the server's Python (nothing is unpacked).
+        $py = ytdlp_python();
+        if ($py === null) { if (function_exists('logmsg') && !empty($GLOBALS['logFile']) && empty($GLOBALS['ytdlpPyLogged'])) { $GLOBALS['ytdlpPyLogged'] = 1; logmsg('yt-dlp: ' . $GLOBALS['ytdlpProblem']); } return null; }
+        $run = escapeshellarg($py) . ' ' . escapeshellarg($yt);
+    } elseif ($kind === 'onefile' && empty($GLOBALS['ytdlpOnefileLogged']) && function_exists('logmsg') && !empty($GLOBALS['logFile'])) {
+        $GLOBALS['ytdlpOnefileLogged'] = 1;
+        logmsg('yt-dlp: this is the yt-dlp_linux file, which unpacks itself every time it runs - shared hosts\' security scanners can report that as a suspicious process. Use the file called "yt-dlp" instead (docs/platforms.md).');
+    }
+    // Its own folder for temporary files and its home (yt-dlp_linux unpacks itself there: hosts often forbid running
+    // programs from /tmp). Python's yt-dlp only uses it for small temporary files.
     $tmp = "$bin/.tmp";
     if (!is_dir($tmp)) @mkdir($tmp, 0700, true);
     $cmd = 'PATH=' . escapeshellarg("$bin:/usr/local/bin:/usr/bin:/bin") . ' HOME=' . escapeshellarg($tmp)
         . ' TMPDIR=' . escapeshellarg($tmp) . ' XDG_CACHE_HOME=' . escapeshellarg($tmp)
-        . (@is_executable('/usr/bin/timeout') ? ' /usr/bin/timeout 90 ' : ' ') . escapeshellarg($yt)
+        . (@is_executable('/usr/bin/timeout') ? ' /usr/bin/timeout 90 ' : (@is_executable('/bin/timeout') ? ' /bin/timeout 90 ' : ' ')) . $run
         . ' --no-config --no-cache-dir --no-playlist --ignore-no-formats-error --dump-single-json'
         . ' ' . escapeshellarg("https://www.youtube.com/watch?v=$videoId") . ' 2> ' . escapeshellarg("$tmp/stderr.txt");
     $out = [];

@@ -31,12 +31,14 @@ Everything after the recording works the same for all three: MP4 conversion, the
 
 ### Setting up yt-dlp on the server (for YouTube video)
 
-1. Download **`yt-dlp_linux`** from https://github.com/yt-dlp/yt-dlp/releases/latest and rename it to `yt-dlp`.
-2. Download **`deno-x86_64-unknown-linux-gnu.zip`** from https://github.com/denoland/deno/releases/latest and unzip it: it holds one file, `deno`.
+1. Download the file called **`yt-dlp`** (no extension, "Platform-independent zipimport binary") from https://github.com/yt-dlp/yt-dlp/releases/latest. It runs with the server's Python 3.10 or newer, which most hosts have (on CloudLinux hosts under `/opt/alt/python3…`); the recorder finds it by itself.
+2. Download **`deno-x86_64-unknown-linux-gnu.zip`** from https://github.com/denoland/deno/releases/latest and unzip it: it holds one file, `deno`. yt-dlp uses it to solve YouTube's player challenge.
 3. Upload both into `bin/` in the recorder folder (next to `ffmpeg`), and set their permissions to `755`.
-4. **Setup check** shows *yt-dlp: found*, and **Test Kick / YouTube access** tests the whole way down to a piece of live video.
+4. **Setup check** shows *yt-dlp: found, runs with …python3.x*, and **Test Kick / YouTube access** tests the whole way down to a piece of live video.
 
-Both are single files that need nothing else installed. yt-dlp is updated often as YouTube changes things: when YouTube video stops working, upload the newest `yt-dlp` first. On hosts with a tight memory limit per process, deno may not start; recording from your own computer (`start-local.sh`, where you can install yt-dlp and deno the usual way) then works instead.
+**Don't use `yt-dlp_linux` on shared hosting.** That version is a program that unpacks itself into a folder and runs from there every time it starts. Shared hosts' security scanners can report that as a suspicious process (with a warning that the account may be suspended), and hosts often forbid running programs from `/tmp` anyway. Setup check marks it red, and the log says so. The `yt-dlp` file does the same work without unpacking anything. It's still a program that contacts YouTube from your account: if your host asks about it, it's yt-dlp started by your own cron job to read a public live stream; ask them whether it's allowed on your plan. `YTDLP = false` in `config.php` switches it off entirely.
+
+yt-dlp is updated often as YouTube changes things: when YouTube video stops working, upload the newest `yt-dlp` first. If your host has no Python 3.10 or newer, or deno can't start under a tight memory limit, record YouTube from your own computer instead (`start-local.sh` or Docker, where you can install yt-dlp and deno the usual way).
 
 ## What only Twitch has
 

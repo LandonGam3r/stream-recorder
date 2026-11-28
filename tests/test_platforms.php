@@ -62,6 +62,21 @@ if (!defined('YTDLP_PATH') && exec_available()) {
     file_put_contents("$bin/fake-yt-dlp", "#!/bin/sh\ncat " . escapeshellarg("$bin/out.json") . "\n");
     file_put_contents("$bin/out.json", json_encode(['formats' => $fmt]));
     chmod("$bin/fake-yt-dlp", 0755);
+    // The "yt-dlp" release file is a Python zip app: run with the server's Python, nothing unpacked.
+    if (class_exists('ZipArchive') && ytdlp_python() !== null) {
+        $zip = new ZipArchive();
+        $zip->open("$bin/app.zip", ZipArchive::CREATE);
+        $zip->addFromString('__main__.py', "import sys\nsys.stdout.write(open(" . var_export("$bin/out.json", true) . ").read())\n");
+        $zip->close();
+        file_put_contents("$bin/fake-yt-dlp", "#!/usr/bin/env python3\n" . file_get_contents("$bin/app.zip"));
+        unlink("$bin/app.zip");
+        chmod("$bin/fake-yt-dlp", 0755);
+        same(ytdlp_kind_of("$bin/fake-yt-dlp"), 'python', 'yt-dlp kind: the Python zip app');
+    }
+    file_put_contents("$bin/onefile", "\x7FELF" . str_repeat("\0", 5000) . "MEI\x0C\x0B\x0A\x0B\x0E" . str_repeat("\0", 80));
+    same(ytdlp_kind_of("$bin/onefile"), 'onefile', 'yt-dlp kind: yt-dlp_linux (unpacks itself)');
+    file_put_contents("$bin/plain", "\x7FELF" . str_repeat("\0", 5000));
+    same(ytdlp_kind_of("$bin/plain"), 'program', 'yt-dlp kind: another program');
     define('YTDLP_PATH', "$bin/fake-yt-dlp");
     same(youtube_ytdlp_hls('abcdefghijk', true), 'https://v.example/480-sound.m3u8', 'yt-dlp: the best format with sound');
     file_put_contents("$bin/out.json", json_encode(['formats' => [$fmt[0], $fmt[3]]]));
