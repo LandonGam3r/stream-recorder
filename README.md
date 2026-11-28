@@ -92,6 +92,7 @@ Everything included (ffmpeg, fonts), dashboard on http://localhost:8080. → [do
 | [Troubleshooting](docs/troubleshooting.md) | Log messages and common problems |
 | [PC tools](pc-tools/README.md) | Stand-alone player, PC scan, AI summary of links or folders, YouTube folder uploader |
 | [Changelog](CHANGELOG.md) | What changed in each version |
+| [The story](docs/story.md) | How it came together, from the first idea to 2.0.0 |
 
 ## Requirements
 
@@ -99,6 +100,10 @@ Everything included (ffmpeg, fonts), dashboard on http://localhost:8080. → [do
 - **Linux or macOS** (Windows via WSL). The IO graph needs Linux's `/proc`.
 - **ffmpeg** for MP4 conversion (optional; without it you keep `.ts` files, which VLC plays). On shared hosting you can upload a static build.
 - **A browser** for the dashboard. Downloading recordings to your PC from the player needs Chrome or Edge; other browsers get plain download links.
+
+## How it was made
+
+Stream Recorder was built by Landon together with Claude, Anthropic's AI, in less than two weeks: from fighting the limits of a shared web host to Kick, YouTube and AI summaries. [Read the story](docs/story.md).
 
 ## Disclaimer
 
