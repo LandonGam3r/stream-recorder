@@ -22,3 +22,33 @@ foreach (['https://127.0.0.1/x', 'https://10.1.2.3/', 'https://192.168.1.1:2083/
 $x = 'http://8.8.8.8/'; same(net_check($x), null, 'plain http refused');
 $x = 'https://user@8.8.8.8/'; same(net_check($x), null, 'user@ refused');
 $x = 'https://8.8.8.8/x'; same(net_check($x), [], 'a public address is fine');
+
+// A master playlist with a separate sound track (YouTube): the picture's playlist is chosen, the sound's is noted.
+$GLOBALS['hlsAudio'] = null;
+$chosen = '';
+same(pick_variant("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",DEFAULT=YES,URI=\"audio.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,AUDIO=\"aud\"\nvideo.m3u8\n", $chosen), 'video.m3u8', 'separate sound: the picture playlist');
+same($GLOBALS['hlsAudio'], 'audio.m3u8', 'separate sound: its playlist is noted');
+$GLOBALS['hlsAudio'] = null;
+pick_variant("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\nboth.m3u8\n", $chosen);
+same($GLOBALS['hlsAudio'], null, 'picture and sound together: nothing extra');
+
+// Joining a piece of picture and a piece of sound (fMP4, as YouTube sends them) into one MPEG-TS piece.
+$ff = trim((string)@shell_exec('command -v ffmpeg 2>/dev/null'));
+if ($ff !== '' && exec_available()) {
+    $d = temp_dir();
+    @exec(escapeshellarg($ff) . ' -v error -f lavfi -i testsrc=size=320x180:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 4 -c:v libx264 -g 50 -c:a aac -shortest ' . escapeshellarg("$d/src.mp4"));
+    foreach (['v' => '0:v', 'a' => '0:a'] as $k => $map) {
+        mkdir("$d/$k");
+        @exec(escapeshellarg($ff) . " -v error -i " . escapeshellarg("$d/src.mp4") . " -map $map -c copy -f hls -hls_time 2 -hls_segment_type fmp4 -hls_list_size 0 " . escapeshellarg("$d/$k/i.m3u8"));
+    }
+    $joined = '';
+    foreach ([0, 1] as $i) {
+        $j = av_mux($ff, $d, file_get_contents("$d/v/init.mp4") . file_get_contents("$d/v/i$i.m4s"), file_get_contents("$d/a/init.mp4") . file_get_contents("$d/a/i$i.m4s"));
+        check($j !== null && $j[0] === "\x47", "piece $i joined into MPEG-TS");
+        $joined .= (string)$j;
+    }
+    file_put_contents("$d/part.ts", $joined);
+    $probe = (string)@shell_exec('ffprobe -v error -show_entries stream=codec_type -of csv=p=0 ' . escapeshellarg("$d/part.ts") . ' 2>/dev/null');
+    same(array_values(array_unique(preg_split('/\s+/', trim($probe)))), ['video', 'audio'], 'the joined part has picture and sound');
+    check(av_mux($ff, $d, 'not a video', null) === null && ($GLOBALS['avError'] ?? '') !== '', 'a broken piece is reported, not written');
+}

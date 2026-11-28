@@ -25,7 +25,8 @@ A new look: the dashboard is now made of pages, with a status page and pictures 
 - Refreshing every 10 seconds no longer moves the page or closes an alert's details.
 
 ### Fixed
-- **YouTube recordings without sound.** YouTube also lists picture-only versions of a live stream, and the recorder picked the sharpest one. It now picks the best version with sound (and says so in the log when there is none). The PC scan of such a recording now says plainly that there is no sound to scan.
+- **YouTube recordings without sound.** YouTube also lists picture-only versions of a live stream, and the recorder picked the sharpest one. It now picks the best version with sound. Streams that YouTube only sends as separate picture and sound are recorded with both: each few-second piece is joined by ffmpeg while recording. The PC scan of an older recording without sound now says plainly that there is nothing to scan.
+- **Catching up a long backlog froze the dashboard status.** YouTube can offer the last 40 minutes or more of a stream. The first run downloaded all of it in one go: meanwhile the streamer showed *No sign of life*, the next runs couldn't take over, chat wasn't read and switching off took minutes. The backlog is now fetched in short bursts in between all of that.
 - **Twitch profile pictures and banners** didn't load (the answer was read one level too deep). Streamers without a picture are tried again right away after updating.
 
 ## [2.0.0] - 2026-11-28

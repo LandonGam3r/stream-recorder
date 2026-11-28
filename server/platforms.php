@@ -500,6 +500,7 @@ function platform_playlist(array $P, string &$chosen = '', bool $fresh = false):
         $list = array_values(array_filter([$y, $master]));
         if (count($list) > 1 && $skip % 2 === 1) $list = array_reverse($list);
         $master = $list[0] ?? '';
+        if ($master !== $y) $GLOBALS['hlsAudio'] = null;   // the page's playlist: pick_variant finds its sound track, if separate
         if ($y === null && empty($GLOBALS['ytdlpHint'])) {
             $GLOBALS['ytdlpHint'] = 1;
             if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg($master !== ''
@@ -514,6 +515,7 @@ function platform_playlist(array $P, string &$chosen = '', bool $fresh = false):
     if (strpos($m, '#EXT-X-STREAM-INF') === false) { $chosen = 'source'; return $master; } // already a media playlist
     $url = pick_variant($m, $chosen);
     if ($url !== null && !preg_match('#^https?://#', $url)) $url = substr($master, 0, (int)strrpos(strtok($master, '?'), '/') + 1) . $url;
+    if (!empty($GLOBALS['hlsAudio']) && !preg_match('#^https?://#', $GLOBALS['hlsAudio'])) $GLOBALS['hlsAudio'] = hls_abs_url($GLOBALS['hlsAudio'], $master);
     return $url;
 }
 
@@ -549,7 +551,10 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     if (!$yt) return null;
     $cache = (defined('RECORDINGS_DIR') ? RECORDINGS_DIR : sys_get_temp_dir()) . '/.ytdlp_hls.json';
     $c = json_decode((string)@file_get_contents($cache), true) ?: [];
-    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url']) && ($c[$videoId]['v'] ?? 0) >= 2) return $c[$videoId]['url'];   // v2: picks a format with sound
+    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url']) && ($c[$videoId]['v'] ?? 0) >= 3) {   // v3: sound too
+        $GLOBALS['hlsAudio'] = $c[$videoId]['audio'] ?? null;
+        return $c[$videoId]['url'];
+    }
     if (!empty($c[$videoId]['failed']) && $c[$videoId]['failed'] > time() - 300) {   // don't retry every few seconds
         $GLOBALS['ytdlpProblem'] = 'yt-dlp failed a moment ago (' . ($c[$videoId]['why'] ?? '?') . ') - trying again in a few minutes';
         return null;
@@ -572,18 +577,24 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     $j = json_decode(implode("\n", $out), true);
     $url = '';
     $bestH = -1;
+    $audio = '';
+    $bestA = -1.0;
     $cap = defined('QUALITY') && preg_match('/^(\d{3,4})p/', (string)QUALITY, $qm) ? (int)$qm[1] : 0;   // e.g. 480p30: at most 480 lines
     foreach ((array)($j['formats'] ?? []) as $f) {
         if (strpos((string)($f['protocol'] ?? ''), 'm3u8') === false || !preg_match('#^https://#', (string)($f['url'] ?? ''))) continue;
         $h = (int)($f['height'] ?? 0);
         if ($cap && $h > $cap) $h = -2 - $h / 10000;    // above the wanted quality: only if nothing else (the smallest then)
-        if (($f['vcodec'] ?? '') === 'none') $h = -1000000;   // sound only: last choice
+        if (($f['vcodec'] ?? '') === 'none') {   // sound only: last choice as the video, but kept as the sound track
+            $abr = (float)($f['abr'] ?? $f['tbr'] ?? 0);
+            if ($abr > $bestA) { $bestA = $abr; $audio = (string)$f['url']; }
+            $h = -1000000;
+        }
         elseif (($f['acodec'] ?? '') === 'none') $h -= 100000;   // picture without sound: only when there is nothing with sound
         if ($h > $bestH || $url === '') { $bestH = $h; $url = (string)$f['url']; }
     }
-    if ($url !== '' && $bestH < -50000 && $bestH > -150000 && function_exists('logmsg') && !empty($GLOBALS['logFile'])) {
-        logmsg('YouTube offers this stream only as separate picture and sound - recording the picture without sound');
-    }
+    // Picture and sound only as separate streams: the recorder records both and joins them piece by piece.
+    $separate = $url !== '' && $bestH < -50000 && $bestH > -150000 && $audio !== '';
+    $GLOBALS['hlsAudio'] = $separate ? $audio : null;
     foreach (array_keys($c) as $k) if (($c[$k]['at'] ?? $c[$k]['failed'] ?? 0) < time() - 86400) unset($c[$k]);
     if ($url === '') {
         // Say why: yt-dlp's own errors and warnings (no JavaScript runtime, bot check, ...), the most telling first.
@@ -595,7 +606,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
         @file_put_contents($cache, json_encode($c));
         return null;
     }
-    $c[$videoId] = ['at' => time(), 'url' => $url, 'v' => 2];
+    $c[$videoId] = ['at' => time(), 'url' => $url, 'audio' => $GLOBALS['hlsAudio'], 'v' => 3];
     @file_put_contents($cache, json_encode($c));
     return $url;
 }

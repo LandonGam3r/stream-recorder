@@ -66,5 +66,9 @@ if (!defined('YTDLP_PATH') && exec_available()) {
     same(youtube_ytdlp_hls('abcdefghijk', true), 'https://v.example/480-sound.m3u8', 'yt-dlp: the best format with sound');
     file_put_contents("$bin/out.json", json_encode(['formats' => [$fmt[0], $fmt[3]]]));
     same(youtube_ytdlp_hls('abcdefghijk', true), 'https://v.example/720-nosound.m3u8', 'yt-dlp: picture without sound only when nothing has both');
+    same($GLOBALS['hlsAudio'] ?? null, 'https://v.example/audio.m3u8', 'yt-dlp: then the separate sound is recorded alongside');
+    file_put_contents("$bin/out.json", json_encode(['formats' => $fmt]));
+    youtube_ytdlp_hls('abcdefghijk', true);
+    same($GLOBALS['hlsAudio'] ?? null, null, 'yt-dlp: no separate sound needed when a format has both');
     @unlink(RECORDINGS_DIR . '/.ytdlp_hls.json');
 }

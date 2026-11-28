@@ -444,6 +444,11 @@ $runBytes   = 0;
 $exitReason = 'stream ended';
 $switchedOff = false;
 $nextEnabledCheck = 0.0;
+// YouTube may send picture and sound as two streams: then both are fetched and each piece is joined by ffmpeg.
+$ffAv = null;
+$avLogged = false;
+$audioMap = null;
+$initCache = [];
 
 while (true) {
     $elapsed = microtime(true) - $runStart;
@@ -489,6 +494,18 @@ while (true) {
         } else {
             $fails = 0;
             [$segs, $ended] = parse_media_playlist($pl);
+            $audioUrl = $GLOBALS['hlsAudio'] ?? null;
+            $avMode = false;
+            if ($audioUrl) {
+                $ffAv = $ffAv ?? find_ffmpeg();
+                $avMode = $ffAv !== null && exec_available();
+                if (!$avLogged) {
+                    $avLogged = true;
+                    logmsg($avMode ? 'Picture and sound come as separate streams - recording both and joining them piece by piece'
+                        : 'Picture and sound come as separate streams, but ffmpeg (or exec) is not available to join them - recording the picture without sound');
+                }
+                if ($avMode) $audioMap = av_audio_map($audioUrl) ?? $audioMap;
+            }
 
             if ($firstFetch && $segs) {
                 $firstFetch = false;
@@ -529,9 +546,18 @@ while (true) {
                 alert("Recording length cap reached ({$info['display']})", $msg . "\n", 'warning');
             }
 
+            $passStart = microtime(true);
             foreach ($segs as $s) {
                 if ($s['seq'] <= $state['last_seq']) {
                     continue;
+                }
+                // Catching up a long backlog (YouTube keeps up to hours): a few seconds at a time, so the status,
+                // the hand-over to the next run and switching off keep working in between.
+                if (microtime(true) - $passStart > (defined('CATCHUP_SLICE') ? CATCHUP_SLICE : 20)) { $nextPoll = microtime(true); break; }
+                // The sound's playlist can lag a moment behind the picture's: wait for it rather than lose the sound.
+                if ($avMode && $audioMap && !isset($audioMap['segs'][$s['seq']]) && $s['seq'] > $audioMap['max'] && $s['seq'] - $audioMap['max'] <= 3) {
+                    $nextPoll = microtime(true) + 1;
+                    break;
                 }
                 if ($capped) { $state['last_seq'] = $s['seq']; continue; }
                 if ($diskPaused) {
@@ -586,9 +612,28 @@ while (true) {
                 }
                 if ($segFails >= 4) logmsg("Video pieces arrive again after $segFails failures");
                 $segFails = 0;
-                // fMP4 playlists: every new part starts with the init segment.
+                if ($avMode) {
+                    // Picture + sound of the same moment into one piece (MPEG-TS, original timestamps).
+                    $vInit = !empty($GLOBALS['hlsInit']) ? hls_init_bytes($initCache, hls_abs($GLOBALS['hlsInit'], $playlistUrl)) : '';
+                    $aData = null;
+                    if ($audioMap && isset($audioMap['segs'][$s['seq']])) {
+                        $ca = 0;
+                        $aData = http_get($audioMap['segs'][$s['seq']], 15, $ca);
+                        if ($aData === null || $ca !== 200) $aData = null;
+                        elseif ($audioMap['init']) $aData = hls_init_bytes($initCache, $audioMap['init']) . $aData;
+                    }
+                    $joined = av_mux($ffAv, $recDir, $vInit . $data, $aData);
+                    if ($joined === null) {
+                        if (empty($state['av_failed_logged'])) { $state['av_failed_logged'] = true; logmsg('Joining picture and sound failed: ' . ($GLOBALS['avError'] ?? '?') . ' - keeping the picture'); }
+                        if ($vInit !== '') { $state['missing_segments']++; $newPart = true; continue; }   // fMP4 pieces can't go into a TS part
+                    } else {
+                        $data = $joined;
+                        if ($aData === null) $state['no_sound_segments'] = ($state['no_sound_segments'] ?? 0) + 1;
+                    }
+                }
+                // fMP4 playlists: every new part starts with the init segment (not when joined: those pieces are TS).
                 $initData = null;
-                if (!empty($GLOBALS['hlsInit']) && ($newPart || !$video)) {
+                if (!$avMode && !empty($GLOBALS['hlsInit']) && ($newPart || !$video)) {
                     $ci = 0;
                     $initData = http_get(hls_abs($GLOBALS['hlsInit'], $playlistUrl), 15, $ci);
                     if ($initData === null || $ci !== 200) { logmsg("Init segment download failed (HTTP $ci)"); $initData = null; }
@@ -670,6 +715,8 @@ if ($chat) {
 }
 if ($video) fclose($video);
 if ($chatFile) fclose($chatFile);
+foreach (['v', 'a', 'o.ts'] as $f) @unlink("$recDir/.av/$f");
+@rmdir("$recDir/.av");
 if (!empty($GLOBALS['emotesSeen'])) emotes_merge($recDir, $GLOBALS['emotesSeen']);
 
 $runTime = (int)round(microtime(true) - $runStart);
@@ -1090,10 +1137,15 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
     $lines = preg_split('/\r?\n/', trim($m3u8));
     $names = [];
     $variants = [];
+    $audioUris = [];   // separate sound tracks (TYPE=AUDIO with their own playlist), by group
     foreach ($lines as $i => $l) {
         if (strpos($l, '#EXT-X-MEDIA:') === 0) {
             if (preg_match('/GROUP-ID="([^"]+)"/', $l, $g) && preg_match('/NAME="([^"]+)"/', $l, $n)) {
                 $names[$g[1]] = $n[1];
+            }
+            if (strpos($l, 'TYPE=AUDIO') !== false && preg_match('/GROUP-ID="([^"]+)"/', $l, $g) && preg_match('/URI="([^"]+)"/', $l, $u)
+                && (!isset($audioUris[$g[1]]) || strpos($l, 'DEFAULT=YES') !== false)) {
+                $audioUris[$g[1]] = $u[1];
             }
         } elseif (strpos($l, '#EXT-X-STREAM-INF:') === 0) {
             preg_match('/BANDWIDTH=(\d+)/', $l, $b);
@@ -1103,6 +1155,7 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
             $res = preg_match('/RESOLUTION=\d+x(\d+)/', $l, $r) ? $r[1] . 'p' : '';
             $variants[] = [
                 'name'  => $names[$group] ?? ($group !== '' ? $group : $res),
+                'audio' => preg_match('/AUDIO="([^"]+)"/', $l, $ag) ? ($audioUris[$ag[1]] ?? null) : null,
                 'group' => $group,
                 'bw'    => (int)($b[1] ?? 0),
                 'url'   => trim($lines[$i + 1] ?? ''),
@@ -1115,6 +1168,7 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
         foreach ($variants as $v) {
             if ($v['group'] === QUALITY || strpos($v['name'], QUALITY) === 0) {
                 $chosen = $v['name'];
+                if ($v['audio']) $GLOBALS['hlsAudio'] = $v['audio'];
                 return $v['url'];
             }
         }
@@ -1123,6 +1177,7 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
     if (!$video) $video = $variants;
     usort($video, fn($a, $b) => $b['bw'] <=> $a['bw']);
     $chosen = $video[0]['name'] . (QUALITY !== 'best' ? ' (wanted ' . QUALITY . ', not offered)' : '');
+    if ($video[0]['audio']) $GLOBALS['hlsAudio'] = $video[0]['audio'];
     return $video[0]['url'];
 }
 
@@ -1133,6 +1188,58 @@ function hls_abs(string $u, string $base): string
     $b = strtok($base, '?');
     if ($u !== '' && $u[0] === '/') return preg_replace('#^(https?://[^/]+).*$#', '$1', $b) . $u;
     return substr($b, 0, (int)strrpos($b, '/') + 1) . $u;
+}
+
+/** The sound's playlist: ['segs' => [seq => address], 'init' => address or null, 'max' => last seq], or null. */
+function av_audio_map(string $url): ?array
+{
+    $c = 0;
+    $pl = http_get($url, 8, $c);
+    if ($pl === null || $c !== 200) return null;
+    $keep = $GLOBALS['hlsInit'] ?? null;   // parse_media_playlist notes the init segment globally: keep the picture's
+    $GLOBALS['hlsInit'] = null;
+    [$segs] = parse_media_playlist($pl);
+    $init = !empty($GLOBALS['hlsInit']) ? hls_abs($GLOBALS['hlsInit'], $url) : null;
+    $GLOBALS['hlsInit'] = $keep;
+    if (!$segs) return null;
+    $map = [];
+    foreach ($segs as $s) $map[$s['seq']] = hls_abs($s['url'], $url);
+    return ['segs' => $map, 'init' => $init, 'max' => max(array_keys($map))];
+}
+
+/** An fMP4 init segment, fetched once per address. */
+function hls_init_bytes(array &$cache, string $url): string
+{
+    if (!isset($cache[$url])) {
+        $c = 0;
+        $d = http_get($url, 15, $c);
+        if ($d === null || $c !== 200) return '';
+        if (count($cache) > 8) $cache = [];
+        $cache[$url] = $d;
+    }
+    return $cache[$url];
+}
+
+/**
+ * One piece of picture and (when there) one piece of sound joined into MPEG-TS with their original timestamps,
+ * so consecutive pieces simply follow each other in the part file. Null when ffmpeg fails ($GLOBALS['avError']).
+ */
+function av_mux(string $ff, string $recDir, string $video, ?string $audio): ?string
+{
+    $t = "$recDir/.av";
+    if (!is_dir($t)) @mkdir($t, 0700, true);
+    file_put_contents("$t/v", $video);
+    if ($audio !== null) file_put_contents("$t/a", $audio);
+    $cmd = escapeshellarg($ff) . ' -nostdin -hide_banner -loglevel error -y -copyts -i ' . escapeshellarg("$t/v")
+        . ($audio !== null ? ' -i ' . escapeshellarg("$t/a") . ' -map 0:v:0 -map 1:a:0' : ' -map 0:v:0 -map 0:a?')
+        . ' -c copy -muxdelay 0 -muxpreload 0 -f mpegts ' . escapeshellarg("$t/o.ts") . ' 2>&1';
+    $out = [];
+    $rc = 1;
+    @exec($cmd, $out, $rc);
+    $data = $rc === 0 ? @file_get_contents("$t/o.ts") : false;
+    @unlink("$t/o.ts");
+    if ($data === false || $data === '') { $GLOBALS['avError'] = mb_substr(trim(implode(' ', $out)), 0, 300) ?: "ffmpeg exit $rc"; return null; }
+    return $data;
 }
 
 function parse_media_playlist(string $m3u8): array
