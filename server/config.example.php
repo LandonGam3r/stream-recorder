@@ -104,8 +104,15 @@ define('GAP_REPAIR', true);
 
 // ---------------------------------------------------------------- Kick
 
-// Kick's chat runs on a public Pusher app; its key is built in. Only if Kick changes it, put the new one here.
-// define('KICK_PUSHER_KEY', '32cbd69e4b950bf97679');
+// Kick's chat: the recorder asks Kick which realtime service to use (Centrifugo since October 2026).
+// define('KICK_PUSHER_KEY', '34bf7a0ff419a2a775b9');   // only used if Kick offers Pusher again
+
+// ---------------------------------------------------------------- YouTube Live
+
+// YouTube hands its live video to servers less and less; yt-dlp (with deno next to it) solves the player
+// challenge so the video comes through. Put both in bin/ next to record.php (see docs/platforms.md), or say
+// where yt-dlp is. Not needed for Twitch and Kick.
+// define('YTDLP_PATH', '/home/you/bin/yt-dlp');
 
 // ---------------------------------------------------------------- PC scan
 

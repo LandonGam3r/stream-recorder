@@ -20,7 +20,7 @@ Plain PHP, no database, no framework, no build step. Upload two folders and add 
 ## Features
 
 - **Hands-off recording.** Add a streamer, switch recording on, and every stream is recorded from the moment it starts. No video is lost between runs, even on hosts that only allow short-lived processes.
-- **Twitch, Kick and YouTube Live.** Paste a channel link; chat, viewer counts and everything after the recording work the same on all three ([details](docs/platforms.md)).
+- **Twitch, Kick and YouTube Live.** Type a channel name (it finds where it exists) or paste a link; chat, viewer counts and everything after the recording work the same on all three ([details](docs/platforms.md)).
 - **Chat included.** Chat is logged next to the video and replays in sync, also across ad breaks and stream hiccups.
 - **Gap repair.** Holes in a Twitch recording (an ad break, a missed piece, a late start) are filled from the stream's VOD before the MP4 is made.
 - **Lossless MP4.** Finished streams are converted to MP4 without re-encoding, in the background, at a speed your host can handle.

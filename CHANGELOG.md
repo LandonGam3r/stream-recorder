@@ -7,7 +7,7 @@ All notable changes to Stream Recorder™. Dates are release dates; versions fol
 The biggest update so far: more platforms, everything searchable, and much more from the AI summary. Updating from 1.x: upload both folders as usual; the new files are listed in [install-webserver.md](docs/install-webserver.md#updating). Your streamers, recordings, settings and keys stay as they are.
 
 ### Added
-- **Kick and YouTube Live.** Paste a `kick.com/…` or `youtube.com/@…` link to add a streamer. Video and chat (with subs, raids, Super Chats and memberships) are recorded, and everything after works the same as for Twitch. **Test Kick / YouTube access** checks whether your server can reach them ([platforms.md](docs/platforms.md)).
+- **Kick and YouTube Live.** Type a channel name: the dashboard looks it up on Twitch, Kick and YouTube and lets you pick (links work too). Video and chat (with subs, raids, Super Chats and memberships) are recorded, and everything after works the same as for Twitch. Kick chat uses Kick's current chat service (Centrifugo). YouTube video comes through yt-dlp when it's in `bin/`; when YouTube refuses the video, the chat is still recorded. **Test Kick / YouTube access** in Setup check tests the whole way down to a piece of video ([platforms.md](docs/platforms.md)).
 - **Gap repair.** Holes in a Twitch recording (ad breaks you were shown, missed pieces, a late start of up to 10 minutes) are filled from the stream's VOD before the MP4 is made (`GAP_REPAIR`).
 - **Search all recordings.** Chat, spoken words, summaries, titles and bookmarks of every recording at once, by text or by user, with the lines around each hit and a link to the moment.
 - **Text view.** A readable page per recording with the summary, spoken words, chat and moments, an activity graph and search within; it opens instantly, also for long streams.
@@ -36,6 +36,11 @@ The biggest update so far: more platforms, everything searchable, and much more 
 - The recorder is split into a few files next to `record.php` (`platforms.php`, `archive.php`, `streamdata.php`, `gaps.php`, `ai.php`); upload them all.
 - A summary that ends up without pictures (a very short stream) no longer waits forever.
 - A recording can't be deleted while a clip is being cut or a gap repair runs.
+- Fragmented-MP4 (CMAF) playlists are recorded correctly (their init segment starts every part).
+- A conversion that fails because one part can't be read sets that part aside (renamed, not deleted) and converts the rest.
+- Kick and YouTube recordings no longer split into `_part` folders when the site briefly reports the stream offline.
+- No AI summary for a recording with less than a minute of video.
+- Setup check: a REC_KEY that works is never marked as a problem, and stored keys that the current REC_KEY can't unlock are listed (with an alert).
 - Requests to addresses that come from outside (video links, emote pictures, redirects) are checked so they can never reach your own server or home network, and are capped at 128 MB.
 
 ## [1.8.6] - 2026-11-27

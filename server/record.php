@@ -188,7 +188,7 @@ if (!flock($lock, LOCK_EX | LOCK_NB)) {
         exit(0); // offline / API error: the running one will notice and stop by itself
     }
     $playlistUrl = get_media_playlist_url($channel, $qualityName);
-    if (!$playlistUrl) {
+    if (!$playlistUrl && $P['platform'] !== 'youtube') {   // YouTube without video still takes over the chat
         exit(0);
     }
     if (RECORD_CHAT) {
@@ -251,7 +251,7 @@ if (!$isSuccessor) {
             if ($state['platform_errors'] === 15) {
                 alert("{$P['label']} refuses this server ({$P['name']})",
                     "For 15 minutes the live check of '{$P['name']}' on {$P['label']} failed: " . ($GLOBALS['platformError'] ?? 'no answer') . ".\n\n"
-                    . "{$P['label']} sometimes refuses web servers. Click 'Test Kick / YouTube access' on the dashboard to see why and what you can do.\n", 'warning');
+                    . "{$P['label']} sometimes refuses web servers. Open Setup check on the dashboard and click 'Test Kick / YouTube access' to see why and what you can do.\n", 'warning');
             }
             save_state($state);
         }
@@ -278,7 +278,12 @@ if (DEBUG && !$isSuccessor) {
 
 if (!$stream) {
     if ($prevKilledMsg) { logmsg($prevKilledMsg); $state['kills'] = ($state['kills'] ?? 0) + 1; $prevKilledMsg = null; }
-    if (!empty($state['stream_id'])) {
+    // Kick and YouTube sometimes report a live stream as offline for a moment: wait for 3 offline checks
+    // (about 3 minutes) before ending the recording, so a hiccup doesn't split it into _part folders.
+    $grace = !empty($state['stream_id']) && $P['platform'] !== 'twitch' && ($state['offline_checks'] ?? 0) < 2;
+    if ($grace) {
+        $state['offline_checks'] = ($state['offline_checks'] ?? 0) + 1;
+    } elseif (!empty($state['stream_id'])) {
         finalize($state, $info['display'], $chanDir);
         $state = [];
     }
@@ -309,6 +314,7 @@ if (!$stream) {
     }
 }
 
+unset($state['offline_checks']);
 if (($state['stream_id'] ?? null) !== $stream['id']) {
     if (!empty($state['stream_id'])) {
         finalize($state, $info['display'], $chanDir);
@@ -386,7 +392,12 @@ save_state($state);
 if (!$playlistUrl) {
     $playlistUrl = get_media_playlist_url($channel, $qualityName);
 }
-if (!$playlistUrl) {
+$chatOnly = false;
+if (!$playlistUrl && $P['platform'] === 'youtube') {
+    // Live, but no video for this server: keep the chat, and look for the video again now and then.
+    $chatOnly = true;
+    $lastVideoTry = time();
+} elseif (!$playlistUrl) {
     logmsg('Could not get the stream playlist (stream may be starting/ending, or Twitch changed something)');
     $state['run_active'] = false;
     save_state($state);
@@ -408,6 +419,8 @@ if (file_exists("$recDir/video.ts") && !glob("$recDir/parts/*.ts")) {
 $state['part'] = $state['part'] ?? count(glob("$recDir/parts/*.ts") ?: []);
 $video   = null;
 $newPart = ($state['session'] ?? null) !== $playlistUrl; // different session = possibly different timestamps
+$segFails = !empty($state['video_refused']) ? 12 : 0;   // already refused this stream: only probe now and then
+$lastProbe = 0;
 $chatFile = RECORD_CHAT ? fopen($recDir . '/chat.txt', 'ab') : null;
 $chatSupported = true; // Twitch (IRC), Kick (Pusher), YouTube (polled)
 if (RECORD_CHAT && !$chat && $chatSupported) {
@@ -445,7 +458,17 @@ while (true) {
         if ($elapsed >= MAX_RUNTIME) { $exitReason = 'MAX_RUNTIME reached, no successor'; break; }
     }
 
-    if (microtime(true) >= $nextPoll) {
+    if ($chatOnly && microtime(true) >= $nextPoll) {
+        $nextPoll = microtime(true) + POLL_INTERVAL;
+        $state['heartbeat'] = time();
+        save_state($state);
+    }
+    if ($chatOnly && time() - $lastVideoTry >= 60) {
+        $lastVideoTry = time();
+        $u = get_media_playlist_url($channel, $qualityName, true);
+        if ($u) { $playlistUrl = $u; $chatOnly = false; $newPart = true; logmsg('YouTube video found - recording video again'); }
+    }
+    if (!$chatOnly && microtime(true) >= $nextPoll) {
         $nextPoll = microtime(true) + POLL_INTERVAL;
         $code = 0;
         $pl = http_get($playlistUrl, 8, $code);
@@ -527,13 +550,45 @@ while (true) {
                     $newPart = true;
                     continue;
                 }
+                if ($segFails >= 12 && time() - $lastProbe < 30) { $state['missing_segments']++; $newPart = true; continue; }
+                $lastProbe = time();
                 $c2 = 0;
-                $data = http_get($s['url'], 15, $c2);
+                $data = http_get(hls_abs($s['url'], $playlistUrl), 15, $c2);
                 if ($data === null || $c2 !== 200) {
                     $state['missing_segments']++;
-                    logmsg("Segment {$s['seq']} download failed (HTTP $c2)");
+                    $segFails++;
+                    // A long row of refusals is one problem, not hundreds: log the first few, then a summary now and then.
+                    if ($segFails <= 3) logmsg("Segment {$s['seq']} download failed (HTTP $c2)");
+                    elseif ($segFails % 100 === 0) logmsg("Still no video: $segFails segments in a row failed (HTTP $c2)");
+                    if ($segFails === 4) {
+                        logmsg($P['platform'] === 'youtube'
+                            ? 'YouTube refuses the video pieces to this server (HTTP ' . $c2 . '). Trying another way to get the video...'
+                            : "Several video pieces in a row failed (HTTP $c2) - asking for a fresh playlist");
+                        $GLOBALS['hlsSourceSkip'] = ($GLOBALS['hlsSourceSkip'] ?? 0) + 1;
+                        $u = get_media_playlist_url($channel, $qualityName, true);
+                        if ($u) { $playlistUrl = $u; $GLOBALS['hlsInit'] = null; }
+                    }
+                    if ($segFails === 12 && $P['platform'] === 'youtube' && empty($state['video_refused'])) {
+                        $state['video_refused'] = true;
+                        $msg = "YouTube gives this server the stream's playlist but refuses the video itself (HTTP $c2). "
+                            . "YouTube increasingly only hands video to its own apps and browsers. Chat is still recorded.\n\n"
+                            . (function_exists('find_ytdlp') && find_ytdlp() ? "yt-dlp is there but its address was refused too; updating yt-dlp (and deno) in bin/ may help. "
+                                : "Putting yt-dlp and deno in bin/ next to record.php usually solves this: they solve YouTube's player challenge (docs/platforms.md). ")
+                            . "'Test Kick / YouTube access' in Setup check shows whether the video comes through.";
+                        logmsg('YouTube video refused - recording chat only for now');
+                        alert("YouTube refuses the video ({$P['name']})", $msg . "\n", 'warning');
+                    }
                     $newPart = true;
                     continue;
+                }
+                if ($segFails >= 4) logmsg("Video pieces arrive again after $segFails failures");
+                $segFails = 0;
+                // fMP4 playlists: every new part starts with the init segment.
+                $initData = null;
+                if (!empty($GLOBALS['hlsInit']) && ($newPart || !$video)) {
+                    $ci = 0;
+                    $initData = http_get(hls_abs($GLOBALS['hlsInit'], $playlistUrl), 15, $ci);
+                    if ($initData === null || $ci !== 200) { logmsg("Init segment download failed (HTTP $ci)"); $initData = null; }
                 }
                 if (empty($state['video_start'])) {
                     // Wall-clock time of video position 0 (also works when added mid-stream).
@@ -548,6 +603,7 @@ while (true) {
                     if ($video) fclose($video);
                     $state['part']++;
                     $video = fopen(sprintf('%s/parts/%03d.ts', $recDir, $state['part']), 'ab');
+                    if ($initData !== null) fwrite($video, $initData);
                     $state['session'] = $playlistUrl;
                     // Where this part starts: video position (s) <-> wall-clock time, so chat stays in sync
                     // even though ad breaks and gaps are not in the video.
@@ -607,7 +663,7 @@ if ($chat) {
     $new = [];
     chat_collect($chat, $new, 0.05);
     if ($new) $state['chat_lines'] += write_chat($chatFile, $new, $state);
-    @fclose($chat['sock']);
+    if (isset($chat['sock']) && is_resource($chat['sock'])) @fclose($chat['sock']);   // YouTube chat is polled: no socket
 }
 if ($video) fclose($video);
 if ($chatFile) fclose($chatFile);
@@ -1067,6 +1123,15 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
     return $video[0]['url'];
 }
 
+/** A segment address from a playlist, made absolute against the playlist's own address. */
+function hls_abs(string $u, string $base): string
+{
+    if (preg_match('#^https?://#', $u)) return $u;
+    $b = strtok($base, '?');
+    if ($u !== '' && $u[0] === '/') return preg_replace('#^(https?://[^/]+).*$#', '$1', $b) . $u;
+    return substr($b, 0, (int)strrpos($b, '/') + 1) . $u;
+}
+
 function parse_media_playlist(string $m3u8): array
 {
     $seq = 0;
@@ -1092,6 +1157,9 @@ function parse_media_playlist(string $m3u8): array
             $title = $parts[1] ?? '';
         } elseif ($l === '#EXT-X-ENDLIST') {
             $ended = true;
+        } elseif (strpos($l, '#EXT-X-MAP:') === 0 && preg_match('/URI="([^"]+)"/', $l, $mm)) {
+            // Fragmented MP4 (CMAF) segments: each part file must start with this init segment.
+            $GLOBALS['hlsInit'] = $mm[1];
         } elseif ($l[0] !== '#') {
             // Real stream segments are titled "live"; injected ads carry another title.
             $isAd = $title !== '' && stripos($title, 'live') === false;
@@ -1223,13 +1291,17 @@ function chat_collect(?array &$chat, array &$out, float $timeout): void
 
         if ($op === 0x9) {            // ping
             ws_send($chat, $payload, 0xA);
-        } elseif ($op === 0x8) {      // close
-            logmsg('Chat closed by the server (will retry)');
+        } elseif ($op === 0x8) {      // close: 2 bytes code + reason
+            $why = strlen($payload) >= 2 ? ' - code ' . unpack('n', substr($payload, 0, 2))[1] . (strlen($payload) > 2 ? ': ' . clean_text(substr($payload, 2, 120)) : '') : '';
+            logmsg('Chat closed by the server' . $why . ' (will retry)');
             @fclose($chat['sock']);
             $chat = null;
             return;
         } elseif (($op === 0x1 || $op === 0x0) && ($chat['proto'] ?? 'irc') === 'pusher') {
             kick_chat_frame($chat, $payload, $out);
+            if (!empty($chat['dead'])) { @fclose($chat['sock']); $chat = null; return; }
+        } elseif (($op === 0x1 || $op === 0x0) && ($chat['proto'] ?? 'irc') === 'centrifugo') {
+            kick_centrifugo_frame($chat, $payload, $out);
         } elseif ($op === 0x1 || $op === 0x0) {
             foreach (explode("\r\n", $payload) as $line) {
                 if ($line === '') continue;
@@ -1964,6 +2036,24 @@ function finish_conversion(string $dir, int $attempt, float $expected, int $star
     }
     logmsg(sprintf('MP4 conversion FAILED (exit %d, attempt %d of %d): %s | %s', $rc, $attempt, CONVERT_ATTEMPTS,
         $diag, implode(' | ', $lastLines) ?: 'no error output'));
+    // ffmpeg couldn't even open the input: one part file is probably unreadable. Test each part and set the
+    // unreadable ones aside (renamed, never deleted), so the next attempt converts the rest.
+    if ($ff && count($sources) > 0 && preg_grep('/Invalid data found|Error opening input/i', $lastLines)) {
+        $bad = [];
+        foreach ($sources as $f) {
+            $o = [];
+            $r = 1;
+            @exec(escapeshellarg($ff) . ' -v error -t 2 -i ' . escapeshellarg($f) . ' -map 0:v? -map 0:a? -c copy -f null - 2>&1', $o, $r);
+            if ($r !== 0 || filesize($f) === 0) $bad[$f] = trim((string)($o[0] ?? "exit $r"));
+        }
+        if ($bad && count($bad) < count($sources)) {
+            foreach (array_keys($bad) as $f) @rename($f, "$f.unreadable");
+            logmsg('Set aside ' . count($bad) . ' unreadable part(s) for the next attempt: '
+                . implode(', ', array_map(function ($f, $why) { return basename($f) . ' (' . clean_text(mb_substr($why, 0, 80)) . ')'; }, array_keys($bad), $bad)));
+        } elseif ($bad) {
+            logmsg('None of the ' . count($sources) . ' part(s) can be read by ffmpeg: ' . clean_text(mb_substr(reset($bad), 0, 120)));
+        }
+    }
     return 'error';
 }
 
@@ -2516,6 +2606,36 @@ function spawn_php(array $args): void
         . ' >> ' . escapeshellarg(__DIR__ . '/cron_output.txt') . ' 2>&1 < /dev/null &');
 }
 
+/**
+ * Stored keys that this REC_KEY can't unlock (Twitch token, YouTube accounts, Claude key): they were encrypted
+ * with another REC_KEY. Checked only when the key or the files change (decrypting is slow on purpose).
+ */
+function secrets_unreadable(string $rk): array
+{
+    $dir = secret_dir();
+    $files = glob("$dir/*.enc") ?: [];
+    if (!$files || $rk === '') return [];
+    $sig = hash('sha256', $rk . '|' . implode('|', array_map(function ($f) { return basename($f) . ':' . filemtime($f); }, $files)));
+    $st = load_state();
+    if (($st['secrets_sig'] ?? '') === $sig) return $st['secrets_bad'] ?? [];
+    $bad = [];
+    foreach ($files as $f) {
+        if (secret_decrypt((string)file_get_contents($f)) === null) {
+            $n = basename($f, '.enc');
+            $bad[] = $n === 'token' ? 'Twitch login' : ($n === 'anthropic' ? 'Claude API key' : (strpos($n, 'youtube_') === 0 ? "YouTube account '" . substr($n, 8) . "'" : $n));
+        }
+    }
+    if ($bad && ($st['secrets_bad'] ?? []) !== $bad) {
+        alert('Stored keys need the old REC_KEY',
+            'These can\'t be unlocked with the REC_KEY in your cron line: ' . implode(', ', $bad) . ".\n\n"
+            . "They were saved with a different REC_KEY. Either put the old REC_KEY back in the cron line, or set them up again:\n"
+            . "- Twitch login: a new secret/token_setup.txt (docs/twitch-token.md)\n- YouTube: export the account again from the PC uploader (docs/youtube.md)\n"
+            . "- Claude: paste the API key again on the AI summaries card.\n", 'warning');
+    }
+    save_state(array_merge(load_state(), ['secrets_sig' => $sig, 'secrets_bad' => $bad]));
+    return $bad;
+}
+
 /** record.php without a streamer name, every minute from cron. */
 function run_manager(): void
 {
@@ -2535,7 +2655,7 @@ function run_manager(): void
         'exec' => exec_available(), 'ffmpeg' => exec_available() ? (find_ffmpeg() ?: null) : null, 'ffmpeg_problem' => $GLOBALS['ffmpegProblem'] ?? null,
         'ext' => ['curl' => extension_loaded('curl'), 'openssl' => extension_loaded('openssl'), 'mbstring' => extension_loaded('mbstring'),
             'gd' => function_exists('imagettftext'), 'font' => function_exists('ai_font') && ai_font() !== null],
-        'gap_repair' => GAP_REPAIR]));
+        'gap_repair' => GAP_REPAIR, 'secrets_unreadable' => secrets_unreadable($rk), 'ytdlp' => function_exists('find_ytdlp') ? find_ytdlp() : null]));
     if (!exec_available()) {
         $st = load_state();
         if (empty($st['exec_alerted'])) {
@@ -2776,7 +2896,10 @@ function finalize(array $s, string $display, string $chanDir): void
     }
     if ($gapsWait) $summary .= "Gap repair:       holes (ad breaks, drops) are filled from Twitch's VOD first, then converted\n";
     if ($scanAsked) $summary .= "PC scan:          choose Scan or Skip on the dashboard (subtitles, translation, spoken moments)\n";
-    if (function_exists('summary_after_stream') && summary_after_stream($recDir)) {
+    // No video (refused, or only seconds): no summary - there's nothing to watch, and it would cost for nothing.
+    if ((float)($s['seconds'] ?? 0) < 60) {
+        $summary .= "AI summary:       skipped - less than a minute of video was recorded\n";
+    } elseif (function_exists('summary_after_stream') && summary_after_stream($recDir)) {
         $summary .= "AI summary:       written by Claude" . ($scanAsked ? ' after your PC-scan choice' : '') . " - it appears on the dashboard\n";
     }
 

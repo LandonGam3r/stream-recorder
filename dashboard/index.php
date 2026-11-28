@@ -286,7 +286,7 @@ function login_page(string $error = '', int $code = 200): void
 }
 
 if (!$authed) {
-    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'search', 'bookmarks', 'aiextra']));
+    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'search', 'bookmarks', 'aiextra']));
     if (isset($_GET['api']) || isset($_GET['io'])) { // the open dashboard noticed it's logged out: reload shows the login form
         http_response_code(401);
         header('Content-Type: application/json');
@@ -564,11 +564,16 @@ function setup_checks(): array
             'detail' => version_compare((string)($st['php'] ?? '0'), '8.0', '>=') ? (string)($st['php_binary'] ?? '') : 'The cron job uses an old PHP: put the path of PHP 8 in the cron line (cPanel hosts often have /usr/local/bin/php or /opt/cpanel/ea-php83/root/usr/bin/php).'];
         $c[] = ['id' => 'exec', 'ok' => !empty($st['exec']), 'title' => 'Starting background jobs',
             'detail' => !empty($st['exec']) ? 'exec() works.' : 'PHP\'s exec() is disabled for the cron job: use one cron line per streamer (see the installation guide).'];
-        $c[] = ['id' => 'reckey', 'ok' => ($st['rec_key'] ?? '') === 'ok' ? true : (($st['rec_key'] ?? '') === 'weak' ? false : null), 'title' => 'REC_KEY in the cron line',
-            'detail' => ($st['rec_key'] ?? '') === 'ok' ? 'set - tokens and API keys can be stored encrypted.'
-                : (($st['rec_key'] ?? '') === 'weak' ? 'too short or with other characters: use 16 or more letters and digits.' : 'not set: needed for the Twitch login, YouTube uploads and the Claude API key. Use the cron line below.')];
+        $bad = (array)($st['secrets_unreadable'] ?? []);
+        $c[] = ['id' => 'reckey', 'ok' => $bad ? false : (in_array($st['rec_key'] ?? '', ['ok', 'weak'], true) ? true : null), 'title' => 'REC_KEY in the cron line',
+            'detail' => $bad ? 'This REC_KEY can\'t unlock: ' . implode(', ', $bad) . '. They were saved with another REC_KEY: put that one back in the cron line, or set them up again (Twitch: a new token_setup.txt; YouTube: export again from the PC uploader; Claude: paste the key on the AI card).'
+                : (($st['rec_key'] ?? '') === 'ok' ? 'set - tokens and API keys are stored encrypted with it. Keep it: changing it means setting them up again.'
+                : (($st['rec_key'] ?? '') === 'weak' ? 'set and working. It is short or has other characters than letters and digits; that is fine to keep - changing it means setting up the Twitch login, YouTube and Claude keys again.'
+                : 'not set: needed for the Twitch login, YouTube uploads and the Claude API key. Use the cron line below.'))];
         $c[] = ['id' => 'ffmpeg', 'ok' => !empty($st['ffmpeg']), 'title' => 'ffmpeg',
             'detail' => !empty($st['ffmpeg']) ? 'found (' . $st['ffmpeg'] . '): MP4s, clips, thumbnails, gap repair.' : 'not found' . (!empty($st['ffmpeg_problem']) ? ' (' . $st['ffmpeg_problem'] . ')' : '') . ': recordings stay .ts files. See "ffmpeg" in the installation guide.'];
+        $c[] = ['id' => 'ytdlp', 'ok' => !empty($st['ytdlp']) ? true : null, 'title' => 'yt-dlp (only for YouTube Live)',
+            'detail' => !empty($st['ytdlp']) ? 'found (' . $st['ytdlp'] . '): YouTube video comes through yt-dlp.' : 'not there. YouTube often refuses its live video to servers without it; see docs/platforms.md. Not needed for Twitch and Kick.'];
         $c[] = ['id' => 'font', 'ok' => !empty($st['ext']['gd']) && !empty($st['ext']['font']) ? true : null, 'title' => 'Thumbnail text',
             'detail' => empty($st['ext']['gd']) ? 'PHP\'s GD with FreeType is missing: AI thumbnails come without text.' : (empty($st['ext']['font']) ? 'no font found: AI thumbnails come without text (see THUMBNAIL_FONT in config.example.php).' : 'GD and a font are there.')];
     }
@@ -1645,6 +1650,17 @@ if (isset($_GET['footage'])) {
     exit;
 }
 
+// ---------------------------------------------------------------- where does a bare name exist (Twitch / Kick / YouTube)?
+if (isset($_GET['lookup'])) {
+    $in = check_action_request();
+    if (!function_exists('platform_lookup')) action_fail(409, 'platforms.php is missing or old in the recorder folder: upload the new one next to record.php.');
+    $name = trim((string)($in['name'] ?? ''), " \t@");
+    if (!preg_match('/^[A-Za-z0-9._-]{2,40}$/', $name)) action_fail(400, 'Type a channel name (letters, digits, _ . -), or paste a link.');
+    @set_time_limit(40);
+    echo json_encode(['ok' => true, 'name' => $name, 'found' => platform_lookup($name)], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // ---------------------------------------------------------------- can this server reach Kick and YouTube Live?
 if (isset($_GET['platformtest'])) {
     $in = check_action_request();
@@ -1653,7 +1669,7 @@ if (isset($_GET['platformtest'])) {
     $old = read_json($f);
     if (($in['op'] ?? '') === 'run') {
         if (time() - (int)($old['checked'] ?? 0) < 20) action_fail(429, 'Tested a moment ago - wait a few seconds.');
-        @set_time_limit(60);
+        @set_time_limit(150);
         $old = ['checked' => time(), 'rows' => platform_access_test()];
         @file_put_contents($f, json_encode($old));
     }
@@ -1943,6 +1959,9 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .empty.pad { padding: 16px; }
   .streamers-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 26px 0 12px; }
   .streamers-head h2 { margin: 0; font-size: 16px; }
+  .rbox.pick { max-width: 520px; height: auto; align-self: flex-start; margin-top: 8vh; }
+  .pick-row { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .pick-row .act { min-width: 90px; }
   #addForm { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   #addForm input[type=text], #addName { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; width: 220px; }
   #addName:focus { outline: none; border-color: var(--accent); }
@@ -2117,12 +2136,11 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   <div class="streamers-head">
     <h2>Streamers</h2>
     <form id="addForm" autocomplete="off">
-      <input id="addName" placeholder="Twitch name, or a Kick / YouTube link" maxlength="120" spellcheck="false" title="A Twitch name, or a link: twitch.tv/name, kick.com/name, youtube.com/@name">
+      <input id="addName" placeholder="Channel name or link" maxlength="120" spellcheck="false" title="A channel name (you then pick Twitch, Kick or YouTube), or a link: twitch.tv/name, kick.com/name, youtube.com/@name">
       <label class="chk"><input type="checkbox" id="addOn" checked> record right away</label>
       <button class="act add" type="submit">Add streamer</button>
       <span id="addErr" class="del-err"></span>
     </form>
-    <div id="platTest"></div>
   </div>
   <div id="channels"></div>
   <div id="momentsBox"></div>
@@ -2472,17 +2490,60 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     const name = $('#addName').value.trim(); // the server reads names and Twitch / Kick / YouTube links
     $('#addErr').textContent = '';
     if (!name) return;
+    // A bare name: look it up on all three, then ask which one. A link or "kick:name" goes straight in.
+    if (/^@?[A-Za-z0-9._-]{2,40}$/.test(name) && lastData && lastData.platforms_ready) return choosePlatform(name);
+    addStreamer(name);
+  });
+  async function addStreamer(key) {
     try {
-      await post('?streamers=1', { op: 'add', channel: name, enabled: $('#addOn').checked });
+      await post('?streamers=1', { op: 'add', channel: key, enabled: $('#addOn').checked });
       $('#addName').value = '';
       await load();
     } catch (err) { $('#addErr').textContent = err.message; }
-  });
+  }
+  /** The platform picker for a bare name: where it was found (and whether it's live), one click to add. */
+  async function choosePlatform(name) {
+    const ov = el('div', 'reader'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const box = el('div', 'rbox pick'), head = el('div', 'rhead');
+    head.append(el('span', 'rtitle', 'Add "' + name.replace(/^@/, '') + '" from…'));
+    const x = el('button', 'act', '✕ Close'); head.append(x);
+    const body = el('div', 'rbody'); body.append(el('p', 'muted', 'Looking for this name on Twitch, Kick and YouTube…'));
+    box.append(head, body); ov.append(box);
+    const close = () => { ov.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    x.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); });
+    document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov);
+    let j;
+    try { j = await post('?lookup=1', { name }); }
+    catch (e) { body.replaceChildren(el('p', 'del-err', e.message)); return; }
+    body.replaceChildren();
+    const have = new Set((lastData.channels || []).map(c => c.name));
+    const labels = { twitch: 'Twitch', kick: 'Kick', youtube: 'YouTube' };
+    let any = false;
+    Object.entries(j.found).forEach(([p, r]) => {
+      const row = el('div', 'pick-row');
+      const b = el('button', 'act' + (r.found ? ' add' : ''), labels[p]);
+      const info = el('span', r.found ? null : 'muted');
+      if (!r.key) { b.disabled = true; info.textContent = 'not a valid ' + labels[p] + ' name'; }
+      else if (have.has(r.key)) { b.disabled = true; info.textContent = 'already in your list'; }
+      else if (r.found === true) { any = true; info.textContent = 'found: ' + r.display + (r.live ? ' · live now' : ''); }
+      else if (r.found === null) info.textContent = 'could not check (' + labels[p] + ' didn\'t answer) - add anyway?';
+      else info.textContent = 'no channel with this name';
+      if (r.found === false && r.key) b.disabled = true;
+      b.onclick = () => { close(); addStreamer(r.key); };
+      row.append(b, info);
+      body.append(row);
+    });
+    const unsure = Object.values(j.found).some(r => r.found === null && r.key && !have.has(r.key));
+    body.append(el('p', 'muted', any ? 'Pick one; add the name again to record it on another platform too.'
+      : unsure ? 'Not found where it could be checked. If you know it exists on a platform that didn\'t answer, add it anyway, or paste a link.'
+      : 'Not found anywhere. Check the spelling, or paste a link to the channel.'));
+  }
 
   // ---- Kick / YouTube Live: can this server reach them?
-  let platBusy = false, platErr = null;
+  let platBusy = false, platErr = null, platBox = null;   // lives in the Setup check window
   function renderPlatTest(data) {
-    const box = $('#platTest'); box.replaceChildren();
+    const box = platBox; if (!box) return; box.replaceChildren();
     if (!data.platforms_ready) return;
     const t = data.platform_test;
     const usesOther = data.channels.some(c => c.platform && c.platform.platform !== 'twitch');
@@ -3040,19 +3101,25 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       const t = el('div'); t.append(el('b', null, c.title), el('div', 'rec-sub', c.detail)); row.append(t);
       body.append(row);
     });
+    if (data.platforms_ready) {
+      body.append(el('h3', null, 'Kick and YouTube Live'));
+      body.append(el('p', 'rec-sub', 'Whether this server can reach Kick, YouTube Live (down to the video itself), Twitch viewer counts and the emote services.'));
+      const pt = el('div'); pt.id = 'platTest'; body.append(pt);
+      platBox = pt; renderPlatTest(data);
+    }
     body.append(el('h3', null, 'The cron line'));
-    body.append(el('p', 'rec-sub', 'One line, every minute (cPanel: Cron Jobs). Only needed when you set it up or move the recorder. ' + (s.paths.rec_key === 'ok'
+    body.append(el('p', 'rec-sub', 'One line, every minute (cPanel: Cron Jobs). Only needed when you set it up or move the recorder. ' + (s.paths.rec_key === 'ok' || s.paths.rec_key === 'weak'
       ? 'Your REC_KEY is set: keep using the same one, or stored tokens can\'t be read.' : 'The REC_KEY below is new and random, made in this browser: save it somewhere safe.')));
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', a = new Uint8Array(24); crypto.getRandomValues(a);
     const key = [...a].map(n => chars[n % chars.length]).join('');
-    const keep = s.paths.rec_key === 'ok';   // already set: show where it goes, don't suggest a new one
+    const keep = s.paths.rec_key === 'ok' || s.paths.rec_key === 'weak';   // already set: never suggest a new one (stored keys would be lost)
     if (s.paths.docker) body.append(el('p', 'rec-sub', 'This runs in Docker: there is no cron line - the container runs the recorder every minute. REC_KEY goes in docker/.env (see docker/README.md).'));
     const line = '* * * * * REC_KEY=' + (keep ? '<your current REC_KEY>' : key) + ' ' + (s.paths.php || '/usr/local/bin/php') + ' -q ' + s.paths.record + ' >> ' + s.paths.log + ' 2>&1';
     const pre = el('pre', 'cronline', line); body.append(pre);
     const cp = el('button', 'act', 'Copy'); cp.onclick = () => navigator.clipboard.writeText(line).then(() => { cp.textContent = 'Copied'; });
     body.append(cp);
     box.append(head, body); ov.append(box);
-    const close = () => { ov.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+    const close = () => { ov.remove(); platBox = null; document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
     const esc = e => { if (e.key === 'Escape') close(); };
     x.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); });
     document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov); x.focus();

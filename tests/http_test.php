@@ -130,6 +130,12 @@ try {
     $check($c === 400, 'search in an odd streamer: refused');
     [$c] = $act('/?streamers=1', ['op' => 'add', 'channel' => 'https://evil.example/../x']);
     $check($c === 400, 'add streamer: a link to another site is refused');
+    [$c] = req($port, 'POST', '/?lookup=1', ['Content-Type: application/json'], json_encode(['name' => 'abc']), $cookie);
+    $check($c === 403, 'name lookup: needs the action token');
+    foreach (['../x', 'a b', 'https://evil.example/x', ''] as $n) {
+        [$c] = $act('/?lookup=1', ['name' => $n]);
+        $check($c === 400, "name lookup: '$n' refused");
+    }
 
     // ---- pages that show outside text keep it as text
     [$c, , $b] = req($port, 'GET', '/?ch=somestreamer&text=2026-11-27_200000_1', [], null, $cookie);

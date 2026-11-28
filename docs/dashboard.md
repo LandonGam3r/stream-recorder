@@ -66,7 +66,7 @@ There is no email: the dashboard is the place to look. "Mark all as read" is rem
 
 ![Streamer card](images/streamer-card.png)
 
-- **Add:** type a Twitch name, or paste a link to a channel on Twitch, Kick or YouTube (`kick.com/name`, `youtube.com/@name`). With *record right away* ticked, recording is switched on immediately. Kick and YouTube work a little differently; see [platforms.md](platforms.md). **Test Kick / YouTube access** checks whether your server can reach them.
+- **Add:** type the channel's name and click **Add streamer**. A small window shows where that name exists (Twitch, Kick, YouTube) and who is live; click the one you mean. A link (`twitch.tv/name`, `kick.com/name`, `youtube.com/@name`) is added straight away. With *record right away* ticked, recording is switched on immediately. Kick and YouTube work a little differently; see [platforms.md](platforms.md). **Test Kick / YouTube access** in *Setup check* tests whether your server can reach them.
 - **Switch on/off:** the switch in front of each name.
   - **Switching off a live streamer** asks first; the recording so far is kept and handled like any finished recording (chat sync, MP4, upload, alert).
   - **Switching on during a stream** starts recording within a minute.

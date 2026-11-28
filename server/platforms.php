@@ -66,6 +66,27 @@ function platform_of(string $key): string
     return platform_parse($key)['platform'] ?? 'twitch';
 }
 
+if (!function_exists('pick_variant')) {
+    /** The dashboard's stand-in for record.php's pick_variant: the highest-bandwidth video variant. */
+    function pick_variant(string $m3u8, string &$chosen = ''): ?string
+    {
+        $best = null; $bw = -1; $next = null;
+        foreach (preg_split('/\r?\n/', $m3u8) as $l) {
+            $l = trim($l);
+            if (strpos($l, '#EXT-X-STREAM-INF:') === 0) { $next = preg_match('/BANDWIDTH=(\d+)/', $l, $m) ? (int)$m[1] : 0; continue; }
+            if ($next !== null && $l !== '' && $l[0] !== '#') { if ($next > $bw) { $bw = $next; $best = $l; } $next = null; }
+        }
+        $chosen = 'best';
+        return $best;
+    }
+}
+if (!function_exists('exec_available')) {
+    function exec_available(): bool
+    {
+        $off = array_map('trim', explode(',', (string)ini_get('disable_functions')));
+        return function_exists('exec') && !in_array('exec', $off, true);
+    }
+}
 if (!function_exists('http_request')) {
     /** Small stand-in for record.php's http_request (the dashboard has no record.php loaded). */
     function http_request(string $url, ?string $post, array $headers, int $timeout, int &$code = 0): ?string
@@ -112,6 +133,40 @@ function kick_channel(string $slug, int &$code = 0): ?array
     return is_array($j) ? $j + ['exists' => true] : null;
 }
 
+/**
+ * Where a bare name exists: ['twitch' => [...], 'kick' => [...], 'youtube' => [...]], each
+ * ['found' => true|false|null (couldn't check), 'key' => streamer key, 'display' => name, 'live' => bool].
+ */
+function platform_lookup(string $name): array
+{
+    $name = trim($name, " \t@");
+    $low = strtolower($name);
+    $out = [];
+    // Twitch: names are 4-25 letters, digits or _.
+    if (preg_match('/^[a-z0-9_]{3,25}$/', $low)) {
+        $code = 0;
+        $q = json_encode(['query' => 'query($l: String!) { user(login: $l) { login displayName stream { id } } }', 'variables' => ['l' => $low]]);
+        $j = json_decode((string)http_request(platform_url('https://gql.twitch.tv/gql'), $q, ['Client-ID: kimne78kx3ncx6brgo4mv6wki5h1ko', 'Content-Type: application/json'], 8, $code), true);
+        $u = $j['data']['user'] ?? null;
+        $out['twitch'] = ['found' => is_array($j['data'] ?? null) ? is_array($u) : null, 'key' => $low,
+            'display' => (string)($u['displayName'] ?? $low), 'live' => !empty($u['stream'])];
+    } else $out['twitch'] = ['found' => false, 'key' => '', 'display' => $name, 'live' => false];
+    if (preg_match('/^[a-z0-9_-]{2,25}$/', $low)) {
+        $code = 0;
+        $k = kick_channel($low, $code);
+        $out['kick'] = ['found' => $k === null ? null : !empty($k['exists']), 'key' => 'kick-' . $low,
+            'display' => (string)($k['user']['username'] ?? $low), 'live' => !empty($k['livestream']['is_live'])];
+    } else $out['kick'] = ['found' => false, 'key' => '', 'display' => $name, 'live' => false];
+    if (preg_match('/^[a-z0-9._-]{3,30}$/', $low)) {
+        $code = 0;
+        $y = youtube_live($low, $code);
+        $out['youtube'] = ['found' => $y === null ? null : !empty($y['exists']), 'key' => 'youtube-' . $low,
+            'display' => (string)($y['display'] ?? $low), 'live' => !empty($y['live'])];
+    } else $out['youtube'] = ['found' => false, 'key' => '', 'display' => $name, 'live' => false];
+    foreach ($out as &$r) $r['display'] = mb_substr(clean_text($r['display']), 0, 60);
+    return $out;
+}
+
 // ------------------------------------------------------------------ YouTube
 
 /** The live video on a channel's /live page: ['exists', 'display', 'video_id', 'live', 'title', 'hls', 'started'] or null on error. */
@@ -135,9 +190,12 @@ function youtube_live(string $name, int &$code = 0): ?array
     }
     $vd = $pr['videoDetails'] ?? [];
     $ps = $pr['playabilityStatus'] ?? [];
+    $lb = $pr['microformat']['playerMicroformatRenderer']['liveBroadcastDetails'] ?? [];
     $out['video_id'] = (string)($vd['videoId'] ?? '');
     $out['title'] = (string)($vd['title'] ?? '');
-    $out['live'] = !empty($vd['isLive']) && ($ps['status'] ?? '') === 'OK';
+    // Signed-out pages don't always say isLive (or leave out the video); "live now" in the page details counts too.
+    $out['live'] = (!empty($vd['isLive']) || !empty($lb['isLiveNow'])) && empty($lb['endTimestamp'])
+        && !in_array($ps['status'] ?? 'OK', ['LIVE_STREAM_OFFLINE', 'ERROR'], true);
     $out['hls'] = (string)($pr['streamingData']['hlsManifestUrl'] ?? '');
     $out['started'] = (string)($pr['microformat']['playerMicroformatRenderer']['liveBroadcastDetails']['startTimestamp'] ?? '');
     $out['blocked'] = ($ps['status'] ?? '') === 'LOGIN_REQUIRED';
@@ -147,20 +205,82 @@ function youtube_live(string $name, int &$code = 0): ?array
 
 // ------------------------------------------------------------------ chat: Kick (Pusher WebSocket)
 
-/** Kick's public Pusher app (the one kick.com's own chat uses); config KICK_PUSHER_KEY overrides it if Kick changes it. */
+/** Kick's Pusher key, only used when Kick's realtime service offers Pusher: config KICK_PUSHER_KEY, or the last one Kick gave. */
 function kick_pusher_key(): string
 {
-    return defined('KICK_PUSHER_KEY') ? (string)KICK_PUSHER_KEY : '32cbd69e4b950bf97679';
+    return defined('KICK_PUSHER_KEY') ? (string)KICK_PUSHER_KEY : '34bf7a0ff419a2a775b9';
 }
 
+/**
+ * Kick chat, the way kick.com's own page connects since October 2026: it asks web.kick.com which realtime
+ * service to use (now Centrifugo, earlier Pusher), gets a guest token and subscribes to the chat room.
+ */
 function kick_chat_connect(int $chatroom): ?array
 {
     if ($chatroom <= 0) { logmsg('Kick chat: no chat room id from Kick'); return null; }
-    $chat = ws_open('ws-us2.pusher.com', '/app/' . kick_pusher_key() . '?protocol=7&client=js&version=8.4.0&flash=false', 'https://kick.com');
+    $id = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex(random_bytes(16)), 4));
+    $hdr = ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: ' . PLATFORM_UA, 'Origin: https://kick.com', 'Referer: https://kick.com/'];
+    $code = 0;
+    $desc = null;
+    foreach ([['centrifugo', 'pusher'], [['provider' => 'centrifugo'], ['provider' => 'pusher']]] as $accepted) {
+        $body = http_request(platform_url('https://web.kick.com/api/v1/realtime/connection'),
+            json_encode(['client' => ['id' => $id, 'type' => 'web'], 'capabilities' => ['accepted_providers' => $accepted]]), $hdr, 10, $code);
+        $desc = json_decode((string)$body, true)['data']['connections'][0] ?? null;
+        if (is_array($desc)) break;
+    }
+    $provider = is_array($desc) ? (string)($desc['provider'] ?? '') : '';
+    if ($provider === 'centrifugo') {
+        $url = (string)($desc['credentials']['url'] ?? '');
+        if (!preg_match('#^wss://([a-z0-9.-]+\.kick\.com)(/[^\s]*)$#', $url, $m)) { logmsg('Kick chat: unexpected realtime address from Kick'); return null; }
+        $tb = http_request(platform_url('https://web.kick.com/api/v1/realtime/auth/connection'), json_encode(['client_id' => $id]), $hdr, 10, $code);
+        $token = (string)(json_decode((string)$tb, true)['data']['token'] ?? '');
+        if ($token === '') { logmsg('Kick chat: no guest token from Kick' . ($code ? " (HTTP $code)" : '')); return null; }
+        $chat = ws_open($m[1], $m[2], 'https://kick.com');
+        if (!$chat) return null;
+        $chat['proto'] = 'centrifugo';
+        $chat['room'] = $chatroom;
+        ws_send($chat, json_encode(['connect' => ['token' => $token, 'name' => 'js'], 'id' => 1]));
+        return $chat;
+    }
+    // Pusher (what Kick used until October 2026, and offers as a fallback).
+    $key = $provider === 'pusher' ? (string)($desc['credentials']['app_key'] ?? $desc['credentials']['key'] ?? '') : '';
+    $cluster = $provider === 'pusher' ? (string)($desc['credentials']['cluster'] ?? 'us2') : 'us2';
+    if (!preg_match('/^[a-z0-9]{10,40}$/', $key)) $key = kick_pusher_key();
+    if (!preg_match('/^[a-z0-9]{2,10}$/', $cluster)) $cluster = 'us2';
+    if (!$provider) logmsg('Kick chat: Kick\'s realtime service did not answer' . ($code ? " (HTTP $code)" : '') . ' - trying Pusher');
+    $chat = ws_open("ws-$cluster.pusher.com", '/app/' . $key . '?protocol=7&client=js&version=8.4.0&flash=false', 'https://kick.com');
     if (!$chat) return null;
     $chat['proto'] = 'pusher';
     $chat['room'] = $chatroom;
     return $chat;
+}
+
+/** Centrifugo frames from Kick: replies, pings ({}) and chat publications, one JSON per line. */
+function kick_centrifugo_frame(array &$chat, string $payload, array &$out): void
+{
+    foreach (preg_split('/\r?\n/', trim($payload)) as $line) {
+        if ($line === '') continue;
+        $f = json_decode($line, true);
+        if (!is_array($f)) continue;
+        if ($f === []) { ws_send($chat, '{}'); continue; }                    // ping -> pong
+        if (isset($f['error'])) {
+            logmsg('Kick chat refused: ' . clean_text((string)($f['error']['message'] ?? 'error')) . ' (code ' . (int)($f['error']['code'] ?? 0) . ')');
+            continue;
+        }
+        if (($f['id'] ?? 0) === 1 && isset($f['connect'])) {
+            ws_send($chat, json_encode(['subscribe' => ['channel' => 'chatrooms.' . $chat['room'] . '.v2'], 'id' => 2]));
+            continue;
+        }
+        $pub = $f['push']['pub']['data'] ?? $f['pub']['data'] ?? null;
+        if (!is_array($pub)) continue;
+        $ev = (string)($pub['event'] ?? $pub['name'] ?? '');
+        $d = $pub['data'] ?? null;
+        if (is_string($d)) $d = json_decode($d, true);
+        if ($ev === '' && isset($pub['content'], $pub['sender'])) { $ev = 'ChatMessageEvent'; $d = $pub; }   // bare message
+        if (!is_array($d) || $ev === '') continue;
+        $msg = kick_chat_message($ev, $d);
+        if ($msg) $out[] = $msg;
+    }
 }
 
 /** One Pusher message from Kick: chat, subs, gifts, raids (hosts), bans. */
@@ -174,6 +294,12 @@ function kick_chat_frame(array &$chat, string $payload, array &$out): void
         return;
     }
     if ($ev === 'pusher:ping') { ws_send($chat, json_encode(['event' => 'pusher:pong', 'data' => (object)[]])); return; }
+    if ($ev === 'pusher:error') {
+        $err = is_string($e['data'] ?? null) ? json_decode($e['data'], true) : ($e['data'] ?? []);
+        logmsg('Kick chat refused by Pusher: ' . clean_text((string)($err['message'] ?? 'error')) . ' (code ' . (int)($err['code'] ?? 0) . ')');
+        $chat['dead'] = true;
+        return;
+    }
     $d = is_string($e['data'] ?? null) ? json_decode($e['data'], true) : ($e['data'] ?? null);   // Pusher sends data as a JSON string
     if (!is_array($d)) return;
     $msg = kick_chat_message($ev, $d);
@@ -339,7 +465,7 @@ function platform_stream_info(array $P)
         if (!empty($y['blocked']) && empty($y['live'])) { $GLOBALS['platformError'] = 'YouTube asks this server to sign in (bot check)'; return false; }
         $display = clean_text((string)$y['display']);
         $stream = null;
-        if (!empty($y['live']) && $y['hls'] !== '') {
+        if (!empty($y['live']) && $y['video_id'] !== '') {
             $GLOBALS['platformHls'] = $y['hls'];
             $GLOBALS['platformVideo'] = (string)$y['video_id'];
             $stream = ['id' => preg_replace('/[^A-Za-z0-9_-]/', '', $y['video_id']) ?: '0', 'title' => clean_text($y['title']),
@@ -354,10 +480,25 @@ function platform_stream_info(array $P)
 function platform_playlist(array $P, string &$chosen = '', bool $fresh = false): ?string
 {
     $master = $GLOBALS['platformHls'] ?? '';
-    if ($fresh || $master === '') {
+    if ($fresh || ($master === '' && empty($GLOBALS['platformVideo']))) {
         $i = platform_stream_info($P);
         if (!$i || empty($i['stream'])) return null;
         $master = $GLOBALS['platformHls'] ?? '';
+    }
+    if ($P['platform'] === 'youtube') {
+        // The page's own playlist gives the playlist but (more and more) not the video. yt-dlp, when it's
+        // there, solves YouTube's player challenge and hands out addresses that do work.
+        $y = youtube_ytdlp_hls((string)($GLOBALS['platformVideo'] ?? ''), $fresh);
+        $skip = (int)($GLOBALS['hlsSourceSkip'] ?? 0);
+        $list = array_values(array_filter([$y, $master]));
+        if (count($list) > 1 && $skip % 2 === 1) $list = array_reverse($list);
+        $master = $list[0] ?? '';
+        if ($y === null && empty($GLOBALS['ytdlpHint'])) {
+            $GLOBALS['ytdlpHint'] = 1;
+            if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg($master !== ''
+                ? 'YouTube video: using the page\'s playlist (' . ($GLOBALS['ytdlpProblem'] ?? 'no yt-dlp') . ')'
+                : 'YouTube video: the page has no playlist for this server, and ' . ($GLOBALS['ytdlpProblem'] ?? 'no yt-dlp') . ' - recording chat only');
+        }
     }
     if ($master === '') return null;
     $code = 0;
@@ -366,6 +507,63 @@ function platform_playlist(array $P, string &$chosen = '', bool $fresh = false):
     if (strpos($m, '#EXT-X-STREAM-INF') === false) { $chosen = 'source'; return $master; } // already a media playlist
     $url = pick_variant($m, $chosen);
     if ($url !== null && !preg_match('#^https?://#', $url)) $url = substr($master, 0, (int)strrpos(strtok($master, '?'), '/') + 1) . $url;
+    return $url;
+}
+
+/** A playlist entry as a full address (relative to the playlist it came from). */
+function hls_abs_url(string $u, string $base): string
+{
+    if (preg_match('#^https?://#', $u)) return $u;
+    $b = strtok($base, '?');
+    if ($u !== '' && $u[0] === '/') return preg_replace('#^(https?://[^/]+).*$#', '$1', $b) . $u;
+    return substr($b, 0, (int)strrpos($b, '/') + 1) . $u;
+}
+
+/** yt-dlp (and deno, which it needs for YouTube's player challenge): config YTDLP_PATH, bin/ next to record.php, or the system's. */
+function find_ytdlp(): ?string
+{
+    static $found = false;
+    if ($found !== false) return $found;
+    $found = null;
+    if (!function_exists('exec_available') || !exec_available()) { $GLOBALS['ytdlpProblem'] = 'PHP exec() is not available'; return null; }
+    $base = __DIR__;
+    foreach (array_filter([defined('YTDLP_PATH') ? (string)YTDLP_PATH : '', "$base/bin/yt-dlp", '/usr/local/bin/yt-dlp', '/usr/bin/yt-dlp']) as $c) {
+        if (@is_file($c) && @is_executable($c)) { $found = $c; break; }
+    }
+    if (!$found) $GLOBALS['ytdlpProblem'] = 'no yt-dlp at bin/yt-dlp - see docs/platforms.md';
+    return $found;
+}
+
+/** A working HLS address for a live YouTube video from yt-dlp, cached for 2 hours per video; null without yt-dlp or on failure. */
+function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
+{
+    if (!preg_match('/^[A-Za-z0-9_-]{11}$/', $videoId)) return null;
+    $yt = find_ytdlp();
+    if (!$yt) return null;
+    $cache = (defined('RECORDINGS_DIR') ? RECORDINGS_DIR : sys_get_temp_dir()) . '/.ytdlp_hls.json';
+    $c = json_decode((string)@file_get_contents($cache), true) ?: [];
+    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url'])) return $c[$videoId]['url'];
+    if (!empty($c[$videoId]['failed']) && $c[$videoId]['failed'] > time() - 300) return null;   // don't retry every few seconds
+    $bin = dirname($yt);
+    $cmd = 'PATH=' . escapeshellarg("$bin:/usr/local/bin:/usr/bin:/bin") . ' HOME=' . escapeshellarg(sys_get_temp_dir())
+        . (@is_executable('/usr/bin/timeout') ? ' /usr/bin/timeout 90 ' : ' ') . escapeshellarg($yt)
+        . ' --no-warnings --no-config --no-cache-dir -g -f ' . escapeshellarg('best[protocol^=m3u8]/best')
+        . ' ' . escapeshellarg("https://www.youtube.com/watch?v=$videoId") . ' 2>&1';
+    $out = [];
+    $rc = 1;
+    @exec($cmd, $out, $rc);
+    $url = '';
+    foreach ($out as $l) if (preg_match('#^https://[^\s]+$#', trim($l))) { $url = trim($l); break; }
+    foreach (array_keys($c) as $k) if (($c[$k]['at'] ?? $c[$k]['failed'] ?? 0) < time() - 86400) unset($c[$k]);
+    if ($rc !== 0 || $url === '') {
+        $GLOBALS['ytdlpProblem'] = 'yt-dlp failed: ' . clean_text(mb_substr(implode(' ', array_slice($out, -2)), 0, 300));
+        if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg($GLOBALS['ytdlpProblem']);
+        $c[$videoId] = ['failed' => time()];
+        @file_put_contents($cache, json_encode($c));
+        return null;
+    }
+    $c[$videoId] = ['at' => time(), 'url' => $url];
+    @file_put_contents($cache, json_encode($c));
     return $url;
 }
 
@@ -403,9 +601,19 @@ function platform_access_test(): array
     if ($k && !empty($k['exists']) && isset($k['chatroom'])) {
         $rows['kick'] = ['ok' => true, 'detail' => 'Kick answers this server (channel information and chat room).'];
     } elseif ($code === 403 || $code === 429 || $code === 503) {
-        $rows['kick'] = ['ok' => false, 'detail' => "Kick refuses this server (HTTP $code, probably Cloudflare's bot protection). The live check can use Kick's official API instead: create a free Kick developer app and paste its two codes on the dashboard."];
+        $rows['kick'] = ['ok' => false, 'detail' => "Kick refuses this server (HTTP $code, probably Cloudflare's bot protection). Recording Kick from your own computer (start-local.sh) usually works."];
     } else {
         $rows['kick'] = ['ok' => false, 'detail' => 'Kick did not answer as expected (' . ($code ? "HTTP $code" : 'no connection') . ').'];
+    }
+    // Kick chat: which realtime service Kick hands out (Centrifugo since October 2026).
+    if (!empty($rows['kick']['ok'])) {
+        $code = 0;
+        $body = http_request(platform_url('https://web.kick.com/api/v1/realtime/connection'),
+            json_encode(['client' => ['id' => vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex(random_bytes(16)), 4)), 'type' => 'web'], 'capabilities' => ['accepted_providers' => ['centrifugo', 'pusher']]]),
+            ['Content-Type: application/json', 'Accept: application/json', 'User-Agent: ' . PLATFORM_UA, 'Origin: https://kick.com'], 10, $code);
+        $prov = (string)(json_decode((string)$body, true)['data']['connections'][0]['provider'] ?? '');
+        $rows['kick']['detail'] .= $prov !== '' ? " Chat: Kick's realtime service answers ($prov)." : ' Chat: Kick\'s realtime service did not answer (' . ($code ? "HTTP $code" : 'no connection') . '), so chat may stay empty.';
+        if ($prov === '') $rows['kick']['ok'] = null;
     }
     // Channels that are live around the clock, to test the whole way to the video (the first one that is live counts).
     $y = null;
@@ -414,7 +622,7 @@ function platform_access_test(): array
         $code = 0;
         $y = youtube_live($ch, $code);
         if ($y === null) { $seen[] = "$ch: " . ($code ? "HTTP $code" : 'no answer'); continue; }
-        if (!empty($y['blocked']) || (!empty($y['live']) && $y['hls'] !== '')) break;
+        if (!empty($y['blocked']) || !empty($y['live'])) break;
         $seen[] = "$ch: " . (empty($y['exists']) ? 'not found' : (($y['video_id'] ?? '') === '' ? 'no live video on its page' : 'not live' . (!empty($y['reason']) ? ' (' . $y['reason'] . ')' : '')));
         $y = null;
     }
@@ -423,11 +631,27 @@ function platform_access_test(): array
     } elseif (!empty($y['blocked'])) {
         $rows['youtube'] = ['ok' => false, 'detail' => 'YouTube asks this server to sign in ("confirm you\'re not a bot"): it treats data-centre servers that way. Recording YouTube Live from here won\'t work; the PC summary tool can still use the finished video.'];
     } else {
+        // The whole way: playlist, then one real piece of video (YouTube often refuses only the video).
+        $via = 'the page';
+        $master = youtube_ytdlp_hls((string)$y['video_id']);
+        if ($master !== null) $via = 'yt-dlp'; else $master = (string)$y['hls'];
         $c2 = 0;
-        $m = http_request($y['hls'], null, ['User-Agent: ' . PLATFORM_UA], 15, $c2);
-        $rows['youtube'] = ($m !== null && $c2 === 200 && strpos($m, '#EXTM3U') === 0)
-            ? ['ok' => true, 'detail' => 'YouTube answers this server, including the live video itself (tested on ' . $y['display'] . ').']
-            : ['ok' => false, 'detail' => "YouTube shows the live page, but refuses the video itself (HTTP $c2)."];
+        $seg = null;
+        $media = $master !== '' ? http_request($master, null, ['User-Agent: ' . PLATFORM_UA], 15, $c2) : null;
+        if ($media !== null && $c2 === 200 && strpos($media, '#EXT-X-STREAM-INF') !== false) {
+            $chosen = '';
+            $u = pick_variant($media, $chosen);
+            if ($u !== null) { $u = hls_abs_url($u, $master); $media = http_request($u, null, ['User-Agent: ' . PLATFORM_UA], 15, $c2); $master = $u; }
+        }
+        if ($media !== null && $c2 === 200) {
+            foreach (preg_split('/\r?\n/', $media) as $l) { $l = trim($l); if ($l !== '' && $l[0] !== '#') $seg = hls_abs_url($l, $master); }
+        }
+        $c3 = 0;
+        $data = $seg ? http_request($seg, null, ['User-Agent: ' . PLATFORM_UA], 20, $c3) : null;
+        $tool = find_ytdlp() ? '' : ' Putting yt-dlp (and deno) in bin/ next to record.php usually solves this - see docs/platforms.md.';
+        if ($master === '') $rows['youtube'] = ['ok' => false, 'detail' => 'YouTube shows the live page (' . $y['display'] . '), but gives this server no video playlist.' . $tool];
+        elseif ($data !== null && $c3 === 200 && strlen($data) > 1000) $rows['youtube'] = ['ok' => true, 'detail' => 'YouTube answers this server, down to the live video itself (tested on ' . $y['display'] . ', video via ' . $via . ').'];
+        else $rows['youtube'] = ['ok' => false, 'detail' => 'YouTube gives the playlist (' . $y['display'] . ', via ' . $via . ') but refuses the video itself (HTTP ' . ($c3 ?: $c2) . '). Chat still records.' . $tool];
     }
     // Viewer counts: Twitch's own player API, asked for the biggest live stream right now.
     $code = 0;

@@ -35,7 +35,8 @@ Copy `server/config.example.php`.
 | `LOG_MAX_MB` | `5` | A log larger than this becomes `recorder.log.1` (one old copy kept) and a new log starts. |
 | `GAP_REPAIR` | `true` | Fill holes in a Twitch recording (ad breaks you were shown, missed segments, a late start up to 10 minutes) from the stream's VOD before the MP4 conversion. Needs the streamer to keep VODs ([how-it-works.md](how-it-works.md#gap-repair)). |
 | `THUMBNAIL_FONT` | `''` | A bold `.ttf` font for the text on AI thumbnails. `''` = a common font of the server, or `thumbnail-font.ttf` next to `record.php`. |
-| `KICK_PUSHER_KEY` | built in | Only if Kick changes its public chat key. |
+| `KICK_PUSHER_KEY` | built in | Only used if Kick offers its old chat service (Pusher) again and its key changes; normally the recorder asks Kick which chat service to use. |
+| `YTDLP_PATH` | `''` | Where yt-dlp is, if not in `bin/` next to `record.php`. Only for YouTube Live ([platforms.md](platforms.md#youtube-live)). |
 | `SCAN_WAIT_HOURS` | `24` | How long a YouTube upload waits for a PC scan you're asked about or running, without progress ([pc-scan.md](pc-scan.md)). |
 | `DEBUG` | `false` | Log every run, including routine offline checks and handovers. |
 
@@ -68,3 +69,4 @@ Copy `dashboard/config.example.php` (next to `index.php`).
 | `STOP-CONVERSIONS.txt` | recorder folder | Emergency brake: stops a running conversion, empties the queue, no new conversions while it exists. |
 | `convert-again.txt` | a recording's folder | Converts that recording again (fresh attempt count). |
 | `bin/ffmpeg` | recorder folder | Your own ffmpeg build. |
+| `bin/yt-dlp`, `bin/deno` | recorder folder | For YouTube Live video ([platforms.md](platforms.md#youtube-live)). |
