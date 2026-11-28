@@ -577,14 +577,20 @@ function ytdlp_python(): ?string
     foreach (array_merge(glob('/opt/alt/python3*/bin/python3*') ?: [], ['/usr/local/bin/python3', '/usr/bin/python3.13', '/usr/bin/python3.12', '/usr/bin/python3.11', '/usr/bin/python3.10', '/usr/bin/python3']) as $c) {
         if (preg_match('#/python3(\.\d+)?$#', $c)) $list[] = $c;
     }
+    // The one set in config.php if it works, else the newest (yt-dlp drops old Python versions as they reach their end of life).
     $seen = [];
-    foreach ($list as $c) {
+    $best = -1;
+    foreach ($list as $i => $c) {
+        $c = realpath($c) ?: $c;
         if (isset($seen[$c]) || !@is_file($c) || !@is_executable($c)) continue;
         $seen[$c] = 1;
         $out = [];
-        @exec(escapeshellarg($c) . ' -c ' . escapeshellarg('import sys; print("%d.%d" % sys.version_info[:2])') . ' 2>/dev/null', $out);
-        if (preg_match('/^3\.(\d+)$/', trim($out[0] ?? ''), $m) && (int)$m[1] >= 10) { $py = $c; return $py; }
+        @exec(escapeshellarg($c) . ' -c ' . escapeshellarg('import sys, ssl; print("%d.%d" % sys.version_info[:2])') . ' 2>/dev/null', $out);
+        if (!preg_match('/^3\.(\d+)$/', trim($out[0] ?? ''), $m) || (int)$m[1] < 10) continue;
+        if ($i === 0 && defined('YTDLP_PYTHON') && YTDLP_PYTHON !== '') { $py = $c; return $py; }
+        if ((int)$m[1] > $best) { $best = (int)$m[1]; $py = $c; }
     }
+    if ($py !== null) return $py;
     $GLOBALS['ytdlpProblem'] = 'the "yt-dlp" file needs Python 3.10 or newer, and none was found (set YTDLP_PYTHON in config.php)';
     return null;
 }
@@ -656,7 +662,9 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     if ($url === '') {
         // Say why: yt-dlp's own errors and warnings (no JavaScript runtime, bot check, ...), the most telling first.
         usort($err, function ($a, $b) { return (int)(strpos($b, 'ERROR') === 0) - (int)(strpos($a, 'ERROR') === 0); });
-        $why = $err ? implode(' / ', array_slice(array_unique($err), 0, 3)) : ($j ? 'no live video formats' : 'no answer (exit ' . $rc . ')');
+        // No ERROR line (e.g. Python itself failed): the last lines it wrote say why.
+        $tail = array_slice(array_values(array_filter(array_map('trim', (array)@file($tmp . '/stderr.txt')))), -2);
+        $why = $err ? implode(' / ', array_slice(array_unique($err), 0, 3)) : ($j ? 'no live video formats' : 'no answer (exit ' . $rc . ')' . ($tail ? ': ' . implode(' / ', $tail) : ''));
         $GLOBALS['ytdlpProblem'] = 'yt-dlp failed: ' . clean_text(mb_substr($why, 0, 400));
         if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg($GLOBALS['ytdlpProblem']);
         $c[$videoId] = ['failed' => time(), 'why' => mb_substr($GLOBALS['ytdlpProblem'], 15, 300)];

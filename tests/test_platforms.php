@@ -87,3 +87,16 @@ if (!defined('YTDLP_PATH') && exec_available()) {
     same($GLOBALS['hlsAudio'] ?? null, null, 'yt-dlp: no separate sound needed when a format has both');
     @unlink(RECORDINGS_DIR . '/.ytdlp_hls.json');
 }
+
+// yt-dlp failing without an ERROR line (e.g. Python's own error): the reason is shown, not just "exit 1".
+if (isset($bin) && is_file("$bin/fake-yt-dlp") && ytdlp_kind_of("$bin/fake-yt-dlp") === 'python') {
+    $zip = new ZipArchive();
+    $zip->open("$bin/app2.zip", ZipArchive::CREATE);
+    $zip->addFromString('__main__.py', "raise ImportError('You are using an unsupported version of Python')\n");
+    $zip->close();
+    file_put_contents("$bin/fake-yt-dlp", "#!/usr/bin/env python3\n" . file_get_contents("$bin/app2.zip"));
+    $GLOBALS['ytdlpProblem'] = null;
+    same(youtube_ytdlp_hls('bcdefghijkl', true), null, 'yt-dlp failing: no address');
+    check(strpos((string)$GLOBALS['ytdlpProblem'], 'unsupported version of Python') !== false, 'yt-dlp failing: Python\'s own reason is shown');
+    @unlink(RECORDINGS_DIR . '/.ytdlp_hls.json');
+}
