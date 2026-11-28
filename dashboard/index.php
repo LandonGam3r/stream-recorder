@@ -21,9 +21,43 @@ foreach ([
     'FORCE_HTTPS'  => 'auto', // 'auto' = on, except for localhost / IP addresses / local names
     'TIMEZONE'     => '',     // '' = the recorder's time zone
     'ICON_FILE'    => '',     // your own page icon (png/jpg/gif/ico), '' = built-in
+    'UPDATE_CHECK' => true,   // once a day, ask GitHub whether a newer version is out (nothing about you is sent)
+    'UPDATE_REPO'  => 'LandonGam3r/stream-recorder', // where releases come from (change it if you run a fork)
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
+const DASHBOARD_VERSION = '2.0.0';
+
+/** Before the first cron run: the cron line to add and what the web server already has. No secrets in it. */
+function first_setup_page(): void
+{
+    $rec = REC_DIR . '/record.php';
+    $log = REC_DIR . '/cron_output.txt';
+    header('Content-Type: text/html; charset=utf-8');
+    $e = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES); };
+    $ok = function (bool $b) { return $b ? '<b class="ok">✓</b>' : '<b class="bad">✗</b>'; };
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stream Recorder™ - setup</title>'
+        . '<style>body{margin:0;background:#0f1115;color:#e6e8ec;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}main{max-width:760px;margin:40px auto;padding:0 20px}'
+        . 'h1{font-size:20px}h2{font-size:15px;margin-top:26px}code,pre{background:#171a21;border:1px solid #262a33;border-radius:8px}pre{padding:12px;white-space:pre-wrap;word-break:break-all}code{padding:1px 5px}'
+        . 'li{margin:6px 0}.ok{color:#3ccf91}.bad{color:#ff6b6b}.muted{color:#8b93a1}button{background:#8f7cff;color:#111;border:0;border-radius:8px;padding:6px 12px;font:inherit;font-weight:600;cursor:pointer}</style></head><body><main>'
+        . '<h1>Stream Recorder™ - almost there</h1>'
+        . '<p>The dashboard is installed and found the recorder. The recorder hasn\'t run yet: its first run creates your dashboard key. Add this cron job (cPanel: <b>Cron Jobs</b>, "Once Per Minute"):</p>'
+        . '<pre id="line">* * * * * REC_KEY=<span id="k">…</span> /usr/local/bin/php -q ' . $e($rec) . ' &gt;&gt; ' . $e($log) . ' 2&gt;&amp;1</pre>'
+        . '<p><button id="copy" type="button">Copy</button> <span class="muted" id="cm"></span></p>'
+        . '<ul><li><b>REC_KEY</b> above is a new random passphrase made in your browser (the server never saw it). It encrypts your Twitch, YouTube and Claude keys. <b>Save it somewhere safe</b> and keep the same one: with another one, stored keys can\'t be read.</li>'
+        . '<li><b>/usr/local/bin/php</b>: the PHP 8 command on your host. cPanel hosts usually have this; others: <code>/usr/bin/php</code> or <code>/opt/cpanel/ea-php83/root/usr/bin/php</code>. The dashboard\'s setup check later shows which one the cron job really used.</li>'
+        . '<li>Within a minute after saving the cron job, reload this page: it asks for the dashboard key, which is in <code>' . $e(REC_DIR . '/secret/dashboard_key.txt') . '</code> (open it with the cPanel File Manager).</li></ul>'
+        . '<h2>What this web server has</h2><ul>'
+        . '<li>' . $ok(PHP_VERSION_ID >= 80000) . ' PHP ' . $e(PHP_VERSION) . ' (8.0 or newer needed)</li>'
+        . '<li>' . $ok(extension_loaded('curl')) . ' curl &nbsp; ' . $ok(extension_loaded('openssl')) . ' openssl &nbsp; ' . $ok(extension_loaded('mbstring')) . ' mbstring</li>'
+        . '<li>' . $ok(!recorder_in_webroot()) . ' Recorder folder <code>' . $e(REC_DIR) . '</code>' . (recorder_in_webroot() ? ' is inside the website folder - move it next to public_html, not inside.' : ' is outside the website folder.') . '</li>'
+        . '<li>' . $ok(is_writable(REC_DIR)) . ' The recorder folder is writable</li>'
+        . '</ul><p class="muted">Full guide: docs/install-webserver.md. This page disappears once the key exists.</p>'
+        . '<script nonce="' . $GLOBALS['nonce'] . '">(function(){var a=new Uint8Array(24),c="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789",k="";crypto.getRandomValues(a);for(var i=0;i<a.length;i++)k+=c[a[i]%c.length];'
+        . 'document.getElementById("k").textContent=k;document.getElementById("copy").onclick=function(){navigator.clipboard.writeText(document.getElementById("line").textContent).then(function(){document.getElementById("cm").textContent="Copied. Save the REC_KEY part somewhere safe too."})}})();</script>'
+        . '</main></body></html>';
+}
+
 /** The recorder folder: config, $RECORDER_DIR (start-local.sh), or next to / above this folder. */
 function recorder_dir(): string
 {
@@ -35,6 +69,11 @@ function recorder_dir(): string
     return '';
 }
 define('REC_DIR', recorder_dir());
+// Streamer keys for Twitch / Kick / YouTube and the text archive (both next to record.php).
+if (REC_DIR !== '' && is_file(REC_DIR . '/platforms.php')) require_once REC_DIR . '/platforms.php';
+if (REC_DIR !== '' && is_file(REC_DIR . '/archive.php')) require_once REC_DIR . '/archive.php';
+if (REC_DIR !== '' && is_file(REC_DIR . '/streamdata.php')) require_once REC_DIR . '/streamdata.php'; // viewers, emotes, bookmarks, search
+if (!defined('STREAMER_KEY_RE')) define('STREAMER_KEY_RE', '/^[a-z0-9_]{1,40}$/');
 // ==================================================================
 
 header('X-Robots-Tag: noindex, nofollow');
@@ -44,10 +83,17 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 // Only the app's own scripts run: each page load gets a random nonce that its <script> tags carry.
 $nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
-header("Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce'; style-src 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce'; style-src 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src data: 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
 header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), midi=(), display-capture=(), screen-wake-lock=(self)');
 header('Cross-Origin-Opener-Policy: same-origin');
 header('Cross-Origin-Resource-Policy: same-origin');
+/** The player and text pages may also show chat emotes from Twitch, BetterTTV, FrankerFaceZ and 7TV. */
+function player_csp(string $nonce): string
+{
+    $hosts = defined('EMOTE_HOSTS') ? ' https://' . implode(' https://', EMOTE_HOSTS) : '';
+    return "Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce'; style-src 'unsafe-inline'; connect-src 'self' blob:; media-src 'self' blob:; img-src data: blob:$hosts; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+}
+
 /** Adds this page load's nonce to every <script> tag of a page we serve. */
 function with_nonce(string $html): string
 {
@@ -149,8 +195,9 @@ if ($keyHash === '') {
     $keyHash = $plain !== '' ? hash('sha256', $plain) : '';
 }
 if ($keyHash === '') {
+    // Fresh install: no key yet (the first cron run makes it). Show what is needed to get there.
     http_response_code(503);
-    echo 'Dashboard not set up yet: the key is created by the next cron run of the new record.php.';
+    first_setup_page();
     exit;
 }
 // Login cookie = issue time + session generation, signed with a key derived from the dashboard key's
@@ -239,7 +286,7 @@ function login_page(string $error = '', int $code = 200): void
 }
 
 if (!$authed) {
-    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary']));
+    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'guide', 'search', 'bookmarks', 'aiextra']));
     if (isset($_GET['api']) || isset($_GET['io'])) { // the open dashboard noticed it's logged out: reload shows the login form
         http_response_code(401);
         header('Content-Type: application/json');
@@ -296,6 +343,7 @@ function collect(): array
 {
     $rec = REC_DIR . '/recordings';
     if (is_file(REC_DIR . '/summary.php')) require_once REC_DIR . '/summary.php';
+    if (is_file(REC_DIR . '/summary.php') && is_file(REC_DIR . '/ai.php')) require_once REC_DIR . '/ai.php';
     $aiSpent = 0.0;
     $convertQ = read_json("$rec/.convert_queue.json");
     $uploadQ  = read_json("$rec/.upload_queue.json");
@@ -307,7 +355,7 @@ function collect(): array
     $list = read_json(REC_DIR . '/channels.json');
     $names = array_keys($list);
     foreach (glob("$rec/*", GLOB_ONLYDIR) ?: [] as $d) $names[] = basename($d);
-    $names = array_values(array_unique(array_filter($names, function ($n) { return is_string($n) && preg_match('/^[a-z0-9_]{1,40}$/', $n); })));
+    $names = array_values(array_unique(array_filter($names, function ($n) { return is_string($n) && preg_match(STREAMER_KEY_RE, $n); })));
     foreach ($names as $name) {
         $chanDir = "$rec/$name";
         $st = read_json("$chanDir/state.json");
@@ -375,6 +423,11 @@ function collect(): array
                 'busy' => recording_busy($d, $st, $convertQ),
                 'scan' => scan_info($d),
                 'ai' => ai_info($d, $aiSpent),
+                // Footage deleted, text kept (chat, transcript, summary): still listed and searchable.
+                'text_only' => !empty($meta['footage_deleted']) ? ['when' => $meta['footage_deleted'], 'why' => $meta['footage_deleted_why'] ?? '', 'freed' => $meta['footage_bytes'] ?? 0] : null,
+                'keep_footage' => !empty($meta['keep_footage']),
+                'extras' => ai_extras_info($d),
+                'gaps' => is_file("$d/gaps.json") ? (function ($g) { return ['state' => $g['state'] ?? '', 'note' => $g['note'] ?? null, 'holes' => count($g['holes'] ?? []), 'missing' => $g['missing'] ?? 0, 'added' => $g['added'] ?? null]; })(read_json("$d/gaps.json")) : null,
             ];
         }
         $channels[] = [
@@ -408,8 +461,11 @@ function collect(): array
             'youtube' => (string)($list[$name]['youtube'] ?? ''),
             'twitch_auth' => (string)($list[$name]['twitch_auth'] ?? 'auto'),
             'pc_scan' => (string)($list[$name]['pc_scan'] ?? 'off'),
+            'platform' => function_exists('platform_parse') ? (platform_parse($name) ?? ['platform' => 'twitch', 'label' => 'Twitch', 'name' => $name]) : ['platform' => 'twitch', 'label' => 'Twitch', 'name' => $name],
+            'storage' => $list[$name]['storage'] ?? null,
             'not_found' => !empty($st['not_found']),
             'wrapping_up' => !empty($st['stream_id']) && empty($list[$name]['enabled']),
+            'checkin' => $recording && !empty($st['dir']) ? (function ($f) { $l = read_json($f); return $l ? end($l) : null; })("$chanDir/{$st['dir']}/checkins.json") : null,
         ];
     }
     // Switched-on streamers first (live ones on top), then the rest; alphabetical within.
@@ -468,6 +524,8 @@ function collect(): array
         'now' => $now,
         'processes' => $procs,
         'ai_summary' => ai_status($aiSpent),
+        'platform_test' => read_json(REC_DIR . '/recordings/.platform_test.json') ?: null,
+        'platforms_ready' => function_exists('platform_parse'),
         'moments' => ['rules' => array_values(array_filter((array)read_json(REC_DIR . '/moments.json'), 'is_array')), 'available' => is_file(REC_DIR . '/moments.php')],
         'channels' => $channels,
         'twitch_token' => $token ? ['status' => $token['status'] ?? '?', 'detail' => $token['detail'] ?? '', 'checked' => $token['checked'] ?? null] : null,
@@ -479,12 +537,96 @@ function collect(): array
         'key_file' => is_file(REC_DIR . '/secret/dashboard_key.txt') && is_file(REC_DIR . '/secret/dashboard_key.hash'),
         'webroot_risk' => recorder_in_webroot(),
         'last_cron_age' => is_file(REC_DIR . '/last_run.txt') ? time() - filemtime(REC_DIR . '/last_run.txt') : null,
+        'setup' => setup_checks(),
+        'version' => ['dashboard' => DASHBOARD_VERSION, 'recorder' => (string)(read_json(REC_DIR . '/recordings/.settings.json')['version'] ?? ''), 'update' => update_info()],
     ];
+}
+
+/**
+ * The setup check (also the first-time setup page): what works, what's missing and how to fix it.
+ * Each: ['id', 'ok' => true|false|null (optional or unknown), 'title', 'detail'].
+ */
+function setup_checks(): array
+{
+    $st = read_json(REC_DIR . '/recordings/.settings.json');      // written by the cron job's PHP every minute
+    $cronAge = is_file(REC_DIR . '/last_run.txt') ? time() - filemtime(REC_DIR . '/last_run.txt') : null;
+    $fresh = $st && time() - (int)($st['updated'] ?? 0) < 600;
+    $c = [];
+    $c[] = ['id' => 'php', 'ok' => PHP_VERSION_ID >= 80000 && extension_loaded('curl') && extension_loaded('openssl'), 'title' => 'Web PHP ' . PHP_VERSION,
+        'detail' => PHP_VERSION_ID < 80000 ? 'PHP 8.0 or newer is needed for the dashboard.' : (!extension_loaded('curl') ? 'The curl extension is missing.' : 'with curl and openssl')];
+    $c[] = ['id' => 'folder', 'ok' => !recorder_in_webroot(), 'title' => 'Recorder folder', 'detail' => REC_DIR
+        . (recorder_in_webroot() ? ' - this is inside the website folder, so it may be reachable from the internet. Move it next to (not inside) public_html.' : ' - outside the website folder, good.')];
+    $c[] = ['id' => 'cron', 'ok' => $cronAge !== null && $cronAge < 180, 'title' => 'Cron job',
+        'detail' => $cronAge === null ? 'The recorder has never run. Add the cron line below (in cPanel: Cron Jobs, "Once per minute").'
+            : ($cronAge < 180 ? 'runs every minute (last run ' . $cronAge . ' s ago).' : 'last run ' . round($cronAge / 60) . ' minutes ago - is the cron line still there?')];
+    if ($fresh) {
+        $c[] = ['id' => 'cronphp', 'ok' => version_compare((string)($st['php'] ?? '0'), '8.0', '>=') && !empty($st['ext']['curl']), 'title' => 'Cron PHP ' . ($st['php'] ?? '?'),
+            'detail' => version_compare((string)($st['php'] ?? '0'), '8.0', '>=') ? (string)($st['php_binary'] ?? '') : 'The cron job uses an old PHP: put the path of PHP 8 in the cron line (cPanel hosts often have /usr/local/bin/php or /opt/cpanel/ea-php83/root/usr/bin/php).'];
+        $c[] = ['id' => 'exec', 'ok' => !empty($st['exec']), 'title' => 'Starting background jobs',
+            'detail' => !empty($st['exec']) ? 'exec() works.' : 'PHP\'s exec() is disabled for the cron job: use one cron line per streamer (see the installation guide).'];
+        $bad = (array)($st['secrets_unreadable'] ?? []);
+        $c[] = ['id' => 'reckey', 'ok' => $bad ? false : (in_array($st['rec_key'] ?? '', ['ok', 'weak'], true) ? true : null), 'title' => 'REC_KEY in the cron line',
+            'detail' => $bad ? 'This REC_KEY can\'t unlock: ' . implode(', ', $bad) . '. They were saved with another REC_KEY: put that one back in the cron line, or set them up again (Twitch: a new token_setup.txt; YouTube: export again from the PC uploader; Claude: paste the key on the AI card).'
+                : (($st['rec_key'] ?? '') === 'ok' ? 'set - tokens and API keys are stored encrypted with it. Keep it: changing it means setting them up again.'
+                : (($st['rec_key'] ?? '') === 'weak' ? 'set and working. It is short or has other characters than letters and digits; that is fine to keep - changing it means setting up the Twitch login, YouTube and Claude keys again.'
+                : 'not set: needed for the Twitch login, YouTube uploads and the Claude API key. Use the cron line below.'))];
+        $c[] = ['id' => 'ffmpeg', 'ok' => !empty($st['ffmpeg']), 'title' => 'ffmpeg',
+            'detail' => !empty($st['ffmpeg']) ? 'found (' . $st['ffmpeg'] . '): MP4s, clips, thumbnails, gap repair.' : 'not found' . (!empty($st['ffmpeg_problem']) ? ' (' . $st['ffmpeg_problem'] . ')' : '') . ': recordings stay .ts files. See "ffmpeg" in the installation guide.'];
+        $c[] = ['id' => 'ytdlp', 'ok' => !empty($st['ytdlp']) ? true : null, 'title' => 'yt-dlp (only for YouTube Live)',
+            'detail' => !empty($st['ytdlp']) ? 'found (' . $st['ytdlp'] . '): YouTube video comes through yt-dlp.' : 'not there. YouTube often refuses its live video to servers without it; see docs/platforms.md. Not needed for Twitch and Kick.'];
+        $c[] = ['id' => 'font', 'ok' => !empty($st['ext']['gd']) && !empty($st['ext']['font']) ? true : null, 'title' => 'Thumbnail text',
+            'detail' => empty($st['ext']['gd']) ? 'PHP\'s GD with FreeType is missing: AI thumbnails come without text.' : (empty($st['ext']['font']) ? 'no font found: AI thumbnails come without text (see THUMBNAIL_FONT in config.example.php).' : 'GD and a font are there.')];
+    }
+    $https = is_https();
+    $local = preg_match('/^(localhost|127\.|\[?::1)/', (string)($_SERVER['HTTP_HOST'] ?? ''));
+    $c[] = ['id' => 'https', 'ok' => $https || $local ? true : false, 'title' => 'HTTPS', 'detail' => $https ? 'the dashboard is opened over HTTPS.' : ($local ? 'opened on this computer only.' : 'opened over plain HTTP: your key and recordings travel unencrypted. Use https://.')];
+    $tok = read_json(REC_DIR . '/secret/token_status.json');
+    $c[] = ['id' => 'twitch', 'ok' => ($tok['status'] ?? '') === 'valid' ? true : null, 'title' => 'Twitch login (optional)', 'detail' => ($tok['status'] ?? '') === 'valid' ? 'works (ad-free where you are subscribed).' : 'not set: recording anonymously, so ad breaks are holes (gap repair fills them from the VOD). See docs/twitch-token.md.'];
+    $yt = glob(REC_DIR . '/secret/youtube_*.enc') ?: [];
+    $c[] = ['id' => 'youtube', 'ok' => $yt ? true : null, 'title' => 'YouTube upload (optional)', 'detail' => $yt ? count($yt) . ' account(s) set up.' : 'not set up. See docs/youtube.md.'];
+    $c[] = ['id' => 'claude', 'ok' => is_file(REC_DIR . '/secret/anthropic.enc') ? true : null, 'title' => 'Claude API key (optional)', 'detail' => is_file(REC_DIR . '/secret/anthropic.enc') ? 'stored: AI summaries, chapters, clips and questions.' : 'not set: summaries can still be made on your PC. Set it in the AI card.'];
+    return ['checks' => $c, 'paths' => ['record' => REC_DIR . '/record.php', 'log' => REC_DIR . '/cron_output.txt', 'php' => (string)($st['php_binary'] ?? ''),
+        'rec_key' => (string)($st['rec_key'] ?? ''), 'docker' => is_file('/.dockerenv')]];
+}
+
+/** The newest release on GitHub, asked at most once a day: ['latest', 'url', 'newer' => bool] or null. */
+function update_info(): ?array
+{
+    if (!UPDATE_CHECK) return null;
+    $f = REC_DIR . '/recordings/.update_check.json';
+    $c = read_json($f);
+    if (time() - (int)($c['checked'] ?? 0) > 86400 && preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', UPDATE_REPO)) {
+        $c['checked'] = time(); // also when GitHub doesn't answer: try again tomorrow
+        $ch = curl_init('https://api.github.com/repos/' . UPDATE_REPO . '/releases/latest');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_HTTPHEADER => ['Accept: application/vnd.github+json', 'User-Agent: Stream-Recorder-update-check']]);
+        $j = json_decode((string)curl_exec($ch), true);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        if ($code === 200 && preg_match('/^v?(\d+\.\d+\.\d+)$/', (string)($j['tag_name'] ?? ''), $m)) {
+            $c['latest'] = $m[1];
+            $c['url'] = preg_match('#^https://github\.com/#', (string)($j['html_url'] ?? '')) ? $j['html_url'] : 'https://github.com/' . UPDATE_REPO . '/releases';
+        }
+        @file_put_contents($f, json_encode($c));
+    }
+    if (empty($c['latest'])) return null;
+    return ['latest' => $c['latest'], 'url' => $c['url'] ?? '', 'newer' => version_compare($c['latest'], DASHBOARD_VERSION, '>')];
+}
+
+/** "older than 30 days, newest 10" for the log. */
+function storage_text($r): string
+{
+    $r = is_array($r) ? $r : [];
+    $p = [];
+    if ((int)($r['footage_days'] ?? 0) > 0) $p[] = 'footage older than ' . (int)$r['footage_days'] . ' days deleted';
+    if ((int)($r['keep_last'] ?? 0) > 0) $p[] = 'footage of the newest ' . (int)$r['keep_last'] . ' kept';
+    return $p ? implode(', ', $p) . ' (text always kept)' : 'keep everything';
 }
 
 /** Why this recording can't be deleted right now, or null. */
 function recording_busy(string $d, array $st, array $convertQ): ?string
 {
+    foreach (is_file("$d/clips.json") ? read_json("$d/clips.json") : [] as $c) if (($c['state'] ?? '') === 'cutting') return 'a clip is being cut from it right now';
     if (!empty($st['stream_id']) && ($st['dir'] ?? '') === basename($d)) return 'this stream is still being recorded (or being wrapped up)';
     if (!empty($convertQ[$d]['started'])) return 'it is being converted right now';
     return null;
@@ -494,7 +636,7 @@ function recording_busy(string $d, array $st, array $convertQ): ?string
 function recording_dir($chan, $folder): ?string
 {
     if (!is_string($chan) || !is_string($folder)) return null;
-    if (!preg_match('/^[a-z0-9_]{1,40}$/', $chan) || !preg_match('/^[A-Za-z0-9_-]{1,80}$/', $folder)) return null;
+    if (!preg_match(STREAMER_KEY_RE, $chan) || !preg_match('/^[A-Za-z0-9_-]{1,80}$/', $folder)) return null;
     $root = realpath(REC_DIR . '/recordings');
     $d = realpath("$root/$chan/$folder");
     if (!$root || !$d || !is_dir($d) || dirname($d, 2) !== $root) return null;
@@ -508,10 +650,13 @@ function file_type(string $name): ?string
 {
     $fixed = ['video.mp4' => 'video/mp4', 'chat.txt' => 'text/plain; charset=utf-8', 'meta.json' => 'application/json',
               'transcript.json' => 'application/json', 'transcript.txt' => 'text/plain; charset=utf-8',
-              'ai_summary.md' => 'text/plain; charset=utf-8'];
+              'ai_summary.md' => 'text/plain; charset=utf-8', 'emotes.json' => 'application/json',
+              'viewers.txt' => 'text/plain; charset=utf-8', 'bookmarks.json' => 'application/json', 'thumbnail.jpg' => 'image/jpeg',
+              'checkins.json' => 'application/json'];
     if (isset($fixed[$name])) return $fixed[$name];
     if (preg_match('/^subtitles(\.[a-z]{2,3}(-[A-Za-z]{2,4})?)?\.vtt$/', $name)) return 'text/vtt; charset=utf-8';
     if (preg_match('/^chat_translation\.[a-z]{2,3}(-[A-Za-z]{2,4})?\.json$/', $name)) return 'application/json';
+    if (preg_match('/^clips\/[a-f0-9]{8}\.mp4$/', $name)) return 'video/mp4';
     if (preg_match('/^audio\/part\d{3}\.(ogg|m4a)$/', $name, $m)) return $m[1] === 'ogg' ? 'audio/ogg' : 'audio/mp4';
     return null;
 }
@@ -537,8 +682,30 @@ function ai_status(float $spent): array
     if (!function_exists('summary_settings')) return ['available' => false];
     $models = [];
     foreach (SUMMARY_MODELS as $id => $m) $models[] = ['id' => $id, 'name' => $m['name']];
+    $digests = [];
+    foreach (array_reverse(glob(REC_DIR . '/recordings/.digests/*.md') ?: []) as $f) $digests[] = ['week' => basename($f, '.md'), 'made' => filemtime($f)];
     return ['available' => true, 'settings' => summary_settings(REC_DIR), 'key' => summary_key_status(REC_DIR),
-        'models' => $models, 'spent' => round($spent, 4)];
+        'models' => $models, 'spent' => round($spent, 4), 'extras' => function_exists('ai_extras_prompt'),
+        'digests' => array_slice($digests, 0, 12), 'digest_pending' => is_file(REC_DIR . '/recordings/.digests/.again'),
+        'last_week' => date('o-\WW', strtotime('-7 days'))];
+}
+
+/** Chapters, clips, thumbnail and questions of a recording for the dashboard, or null. */
+function ai_extras_info(string $d): ?array
+{
+    $x = is_file("$d/ai_extras.json") ? read_json("$d/ai_extras.json") : [];
+    $clips = is_file("$d/clips.json") ? read_json("$d/clips.json") : [];
+    $ask = is_file("$d/ai_ask.json") ? (read_json("$d/ai_ask.json")['items'] ?? []) : [];
+    if (!$x && !$clips && !$ask) return null;
+    $made = [];
+    foreach ($clips as $c) {
+        $made[] = ['id' => (string)($c['id'] ?? ''), 'i' => (int)($c['i'] ?? -1), 'kind' => (string)($c['kind'] ?? ''), 'state' => (string)($c['state'] ?? ''),
+            'title' => (string)($c['title'] ?? ''), 'error' => $c['error'] ?? null, 'youtube' => $c['youtube'] ?? null, 'upload' => (string)($c['upload'] ?? ''),
+            'file' => is_file("$d/clips/" . ($c['id'] ?? 'x') . '.mp4')];
+    }
+    return ['chapters' => $x['chapters'] ?? [], 'clips' => $x['clips'] ?? [], 'made' => $made,
+        'thumbnail' => is_file("$d/thumbnail.jpg") ? (int)filemtime("$d/thumbnail.jpg") : null, 'thumbnail_note' => $x['thumbnail_note'] ?? null,
+        'thumbnail_text' => $x['thumbnail']['text'] ?? null, 'questions' => count($ask)];
 }
 
 /** Subtitle and chat-translation files of a recording: [['name' => ..., 'lang' => ..., 'kind' => 'subs'|'chat'], ...] */
@@ -644,7 +811,7 @@ if (isset($_GET['file'])) {
         header('Content-Disposition: attachment; filename="' . $fn . '"');
     }
     // Video may stay in the browser's cache briefly for smooth seeking; text (chat, subtitles) never.
-    header($name === 'video.mp4' ? 'Cache-Control: private, max-age=600' : 'Cache-Control: no-store');
+    header($name === 'video.mp4' || strpos($name, 'clips/') === 0 ? 'Cache-Control: private, max-age=600' : 'Cache-Control: no-store');
     if ($partial) {
         http_response_code(206);
         header("Content-Range: bytes $start-$end/$size");
@@ -662,6 +829,91 @@ if (isset($_GET['file'])) {
         $left -= strlen($buf);
     }
     fclose($h);
+    exit;
+}
+
+// ---------------------------------------------------------------- search the text of all recordings
+if (isset($_GET['search'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    if (!function_exists('search_recordings')) action_fail(409, 'streamdata.php is missing in the recorder folder: upload it next to record.php.');
+    $q = trim((string)($_GET['q'] ?? ''));
+    if (mb_strlen($q) < 2 || mb_strlen($q) > 100) action_fail(400, 'Search for 2 to 100 characters.');
+    $ch = (string)($_GET['in'] ?? '');
+    if ($ch !== '' && !preg_match(STREAMER_KEY_RE, $ch)) action_fail(400, 'Unknown streamer.');
+    $kinds = array_values(array_intersect(explode(',', (string)($_GET['kinds'] ?? 'chat,speech,summary,title,bookmark')), ['chat', 'speech', 'summary', 'title', 'bookmark']));
+    @set_time_limit(40);
+    $r = search_recordings(REC_DIR . '/recordings', $q, ['channel' => $ch, 'kinds' => $kinds ?: ['chat'], 'field' => ($_GET['by'] ?? '') === 'name' ? 'name' : 'text',
+        'limit' => 300, 'seconds' => 20]);
+    echo json_encode(['ok' => true] + $r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
+// ---------------------------------------------------------------- bookmarks (player)
+if (isset($_GET['bookmarks'])) {
+    $in = check_action_request();
+    if (!function_exists('bookmarks_update')) action_fail(409, 'streamdata.php is missing in the recorder folder: upload it next to record.php.');
+    $d = recording_dir($in['channel'] ?? null, $in['folder'] ?? null);
+    if (!$d) action_fail(404, 'That recording no longer exists.');
+    $op = (string)($in['op'] ?? '');
+    $note = trim(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', (string)($in['note'] ?? '')) ?? '');
+    if (mb_strlen($note) > 200) action_fail(400, 'A bookmark note is at most 200 characters.');
+    $err = bookmarks_update($d, function (array &$list) use ($op, $in, $note) {
+        if ($op === 'add') {
+            $t = $in['t'] ?? null;
+            if (!is_numeric($t) || $t < 0 || $t > 360000) return 'Bad time.';
+            if (count($list) >= 500) return 'At most 500 bookmarks per recording.';
+            $list[] = ['id' => bin2hex(random_bytes(6)), 't' => round((float)$t, 1), 'note' => $note, 'added' => time()];
+            return null;
+        }
+        $id = (string)($in['id'] ?? '');
+        foreach ($list as $i => $b) {
+            if (($b['id'] ?? '') !== $id) continue;
+            if ($op === 'delete') { unset($list[$i]); return null; }
+            if ($op === 'edit') { $list[$i]['note'] = $note; return null; }
+            return 'Unknown action.';
+        }
+        return 'That bookmark no longer exists.';
+    });
+    if ($err !== null) action_fail(409, $err);
+    echo json_encode(['ok' => true, 'list' => bookmarks_load($d)], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+// ---------------------------------------------------------------- text view: summary, spoken words and chat (also without video)
+if (isset($_GET['text'])) {
+    $d = recording_dir($_GET['ch'] ?? null, $_GET['text']);
+    $page = @file_get_contents(__DIR__ . '/text.html');
+    if (!$d) not_found();
+    if ($page === false) {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo 'text.html is missing: upload it next to this index.php.';
+        exit;
+    }
+    $self = strtok($_SERVER['REQUEST_URI'], '?');
+    $base = $self . '?ch=' . rawurlencode($_GET['ch']) . '&file=' . rawurlencode($_GET['text']) . '&name=';
+    $meta = read_json("$d/meta.json");
+    $f = function (string $n) use ($d, $base) { return is_file("$d/$n") ? $base . $n : null; };
+    $src = [
+        'channel' => (string)$_GET['ch'], 'folder' => basename($d),
+        'platform' => function_exists('platform_parse') ? (platform_parse((string)$_GET['ch']) ?? null) : null,
+        'meta' => $meta,
+        'chat' => $f('chat.txt'), 'transcript' => $f('transcript.json'), 'summary' => $f('ai_summary.md'),
+        'viewers' => $f('viewers.txt'), 'emotes' => $f('emotes.json'),
+        'bookmarks' => function_exists('bookmarks_load') ? bookmarks_load($d) : [],
+        'play' => is_file("$d/video.mp4") ? $self . '?ch=' . rawurlencode($_GET['ch']) . '&play=' . rawurlencode($_GET['text']) : null,
+        'dashboard' => $self,
+        'me' => (string)(read_json(REC_DIR . '/secret/token_status.json')['login'] ?? ''),
+        'checkins' => $f('checkins.json'),
+        // Questions to Claude about this recording (needs the API key; answered by the next cron run).
+        'ask' => is_file(REC_DIR . '/ai.php') ? ['api' => $self . '?aiextra=1', 'token' => $csrf, 'key' => is_file(REC_DIR . '/secret/anthropic.enc'),
+            'items' => read_json("$d/ai_ask.json")['items'] ?? []] : null,
+    ];
+    header(player_csp($GLOBALS['nonce']));
+    header('Content-Type: text/html; charset=utf-8');
+    $inject = '<script>window.TEXT_SOURCE = ' . json_encode($src, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . ';</script>';
+    $page = preg_replace('#</head>#', '<link rel="icon" type="image/png" href="' . FAVICON . '">' . "\n</head>", $page, 1);
+    $pos = strpos($page, '<script>');
+    echo with_nonce($pos === false ? $page : substr($page, 0, $pos) . $inject . substr($page, $pos));
     exit;
 }
 
@@ -688,7 +940,13 @@ if (isset($_GET['play'])) {
         'dl_limit_mb' => DOWNLOAD_LIMIT_MB === 'auto' ? round(0.8 * (float)IO_LIMIT_MB, 1) : (float)DOWNLOAD_LIMIT_MB,
         // From the PC scan: subtitles (original + translations) and translated chat.
         'extras' => array_map(function ($o) use ($base) { return $o + ['url' => $base . rawurlencode($o['name'])]; }, scan_outputs($d)),
+        'emotes' => is_file("$d/emotes.json") ? $base . 'emotes.json' : null,
+        'viewers' => is_file("$d/viewers.txt") ? $base . 'viewers.txt' : null,
+        // Bookmarks are kept on the server, next to the recording.
+        'bookmarks' => function_exists('bookmarks_load') ? ['list' => bookmarks_load($d), 'api' => strtok($_SERVER['REQUEST_URI'], '?') . '?bookmarks=1', 'token' => $csrf] : null,
+        'text_url' => strtok($_SERVER['REQUEST_URI'], '?') . '?ch=' . rawurlencode($_GET['ch']) . '&text=' . rawurlencode($_GET['play']),
     ];
+    header(player_csp($GLOBALS['nonce']));
     $inject = '<script>window.PLAYER_SOURCE = ' . json_encode($src, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES) . ';</script>';
     $pos = strpos($player, '<script>');
     header('Content-Type: text/html; charset=utf-8');
@@ -957,7 +1215,7 @@ if (isset($_GET['scanapi'])) {
 if (isset($_GET['log'])) {
     $ch = (string)$_GET['log'];
     if ($ch === '_system') $f = REC_DIR . '/recordings/.system.log';
-    elseif (preg_match('/^[a-z0-9_]{1,40}$/', $ch)) $f = REC_DIR . "/recordings/$ch/recorder.log";
+    elseif (preg_match(STREAMER_KEY_RE, $ch)) $f = REC_DIR . "/recordings/$ch/recorder.log";
     else not_found();
     if (!empty($_GET['old'])) $f .= '.1'; // the part before the last rotation
     if (!is_file($f)) not_found();
@@ -1068,7 +1326,7 @@ if (isset($_GET['aisummary'])) {
     $sysLog = function (string $m) { @file_put_contents(REC_DIR . '/recordings/.system.log', '[' . date('Y-m-d H:i:s') . "] Dashboard: $m\n", FILE_APPEND | LOCK_EX); };
     if ($op === 'settings') {
         $cur = summary_settings(REC_DIR);
-        foreach (['auto', 'pictures'] as $k) if (array_key_exists($k, $in)) $cur[$k] = (bool)$in[$k];
+        foreach (['auto', 'pictures', 'chapters', 'thumbnail', 'checkins', 'digest'] as $k) if (array_key_exists($k, $in)) $cur[$k] = (bool)$in[$k];
         if (isset($in['model'])) {
             if (!isset(SUMMARY_MODELS[(string)$in['model']])) action_fail(400, 'Unknown model.');
             $cur['model'] = (string)$in['model'];
@@ -1131,12 +1389,100 @@ if (isset($_GET['aisummary'])) {
     action_fail(400, 'Unknown action.');
 }
 
+// ---------------------------------------------------------------- more from Claude: clips, questions, digest
+if (isset($_GET['aiextra'])) {
+    $in = check_action_request();
+    if (!is_file(REC_DIR . '/summary.php') || !is_file(REC_DIR . '/ai.php')) action_fail(409, 'ai.php or summary.php is missing in the recorder folder: upload them next to record.php.');
+    require_once REC_DIR . '/summary.php';
+    require_once REC_DIR . '/ai.php';
+    $op = (string)($in['op'] ?? '');
+    $rec = REC_DIR . '/recordings';
+    if ($op === 'digest_read') {
+        $w = (string)($in['week'] ?? '');
+        if (!preg_match('/^\d{4}-W\d\d$/', $w) || !is_file("$rec/.digests/$w.md")) action_fail(404, 'No digest for that week.');
+        echo json_encode(['ok' => true, 'text' => (string)file_get_contents("$rec/.digests/$w.md")], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($op === 'digest_now') {
+        if (!is_file(REC_DIR . '/secret/anthropic.enc')) action_fail(409, 'Needs an API key (AI summary card).');
+        $w = (string)($in['week'] ?? date('o-\WW', strtotime('-7 days')));
+        if (!preg_match('/^\d{4}-W\d\d$/', $w)) action_fail(400, 'Bad week.');
+        @mkdir("$rec/.digests", 0755, true);
+        @unlink("$rec/.digests/$w.none");
+        file_put_contents("$rec/.digests/.again", $w);
+        echo json_encode(['ok' => true]);
+        exit;
+    }
+    $d = recording_dir($in['channel'] ?? null, $in['folder'] ?? null);
+    if (!$d) action_fail(404, 'That recording no longer exists.');
+    $chanLog = function (string $m) use ($d) { @file_put_contents(dirname($d) . '/recorder.log', '[' . date('Y-m-d H:i:s') . "] $m\n", FILE_APPEND | LOCK_EX); };
+    if ($op === 'clip') {
+        $kind = ($in['kind'] ?? '') === 'short' ? 'short' : 'clip';
+        $acct = (string)($in['upload'] ?? '');
+        $accounts = array_map(function ($f) { return substr(basename($f, '.enc'), 8); }, glob(REC_DIR . '/secret/youtube_*.enc') ?: []);
+        if ($acct !== '' && !in_array($acct, $accounts, true)) action_fail(400, 'No YouTube account with that name is set up.');
+        $err = clip_request($d, (int)($in['index'] ?? -1), $kind, $acct);
+        if ($err !== null) action_fail(409, $err);
+        $chanLog(($kind === 'short' ? 'Short' : 'Clip') . ' requested via the dashboard: ' . basename($d) . ($acct !== '' ? " (then to YouTube: $acct)" : '') . ' - cut by the next cron runs when nothing is recording');
+        echo json_encode(['ok' => true]);
+        exit;
+    }
+    if ($op === 'clip_delete') {
+        $id = (string)($in['id'] ?? '');
+        if (!preg_match('/^[a-f0-9]{8}$/', $id)) action_fail(400, 'Bad clip.');
+        $err = ai_update("$d/clips.json", function (array &$l) use ($id) {
+            foreach ($l as $i => $c) if (($c['id'] ?? '') === $id) { if (($c['state'] ?? '') === 'cutting') return 'It is being cut right now - try again in a minute.'; unset($l[$i]); $l = array_values($l); return null; }
+            return 'That clip no longer exists.';
+        });
+        if ($err !== null) action_fail(409, $err);
+        foreach (['mp4', 'log', 'exit'] as $x) @unlink("$d/clips/$id.$x");
+        dash_queue_update('upload', function (array &$q) use ($d, $id) { unset($q["$d/clips/$id.mp4"], $q[REC_DIR . '/recordings/' . basename(dirname($d)) . '/' . basename($d) . "/clips/$id.mp4"]); });
+        echo json_encode(['ok' => true]);
+        exit;
+    }
+    if ($op === 'ask') {
+        if (!is_file(REC_DIR . '/secret/anthropic.enc')) action_fail(409, 'Asking needs an API key (AI summary card on the dashboard).');
+        $q = trim(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', (string)($in['q'] ?? '')) ?? '');
+        if (mb_strlen($q) < 3 || mb_strlen($q) > 500) action_fail(400, 'Ask in 3 to 500 characters.');
+        $err = ai_update("$d/ai_ask.json", function (array &$x) use ($q) {
+            $x['items'] = $x['items'] ?? [];
+            foreach ($x['items'] as $i) if (($i['state'] ?? '') === 'queued') return 'Wait for the answer to your last question first.';
+            if (count($x['items']) >= 200) return 'At most 200 questions per recording - delete some first.';
+            $x['items'][] = ['id' => bin2hex(random_bytes(5)), 'q' => $q, 'state' => 'queued', 'asked' => time()];
+            return null;
+        });
+        if ($err !== null) action_fail(409, $err);
+        ai_update("$rec/.ai_pending.json", function (array &$p) use ($d) { if (!in_array($d, $p, true)) $p[] = $d; });
+        echo json_encode(['ok' => true, 'items' => read_json("$d/ai_ask.json")['items'] ?? []], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($op === 'ask_list') {
+        echo json_encode(['ok' => true, 'items' => read_json("$d/ai_ask.json")['items'] ?? []], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($op === 'ask_delete') {
+        $id = (string)($in['id'] ?? '');
+        ai_update("$d/ai_ask.json", function (array &$x) use ($id) { $x['items'] = array_values(array_filter($x['items'] ?? [], function ($i) use ($id) { return ($i['id'] ?? '') !== $id || ($i['state'] ?? '') === 'queued'; })); });
+        echo json_encode(['ok' => true, 'items' => read_json("$d/ai_ask.json")['items'] ?? []], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    action_fail(400, 'Unknown action.');
+}
+
 // ---------------------------------------------------------------- streamers: add / switch / settings / remove
 if (isset($_GET['streamers'])) {
     $in = check_action_request();
     $op = (string)($in['op'] ?? '');
-    $ch = strtolower(trim((string)($in['channel'] ?? '')));
-    if (!preg_match('/^[a-z0-9_]{3,25}$/', $ch)) action_fail(400, 'A Twitch name is 3-25 letters, digits or _ (the part after twitch.tv/).');
+    $ch = trim((string)($in['channel'] ?? ''));
+    if ($op === 'add' && function_exists('platform_from_input')) {
+        // A Twitch name, or a Twitch / Kick / YouTube link, "kick:name" or "@youtubehandle".
+        $ch = platform_from_input($ch) ?? '';
+        if ($ch === '') action_fail(400, 'Type a Twitch name, or paste a link to the channel on Twitch, Kick or YouTube (for example kick.com/name or youtube.com/@name).');
+    } elseif ($op === 'add') {
+        $ch = strtolower($ch);
+        if (!preg_match('/^[a-z0-9_]{3,25}$/', $ch)) action_fail(400, 'A Twitch name is 3-25 letters, digits or _ (the part after twitch.tv/).');
+    }
+    if (!preg_match(STREAMER_KEY_RE, $ch)) action_fail(400, 'Unknown streamer.');
     $accounts = array_map(function ($f) { return substr(basename($f, '.enc'), 8); }, glob(REC_DIR . '/secret/youtube_*.enc') ?: []);
     $st = read_json(REC_DIR . "/recordings/$ch/state.json");
     $err = null;
@@ -1163,6 +1509,11 @@ if (isset($_GET['streamers'])) {
                     if (!in_array($in['pc_scan'], ['ask', 'off'], true)) { $err = 'Unknown setting.'; return; }
                     $c['pc_scan'] = $in['pc_scan'];
                 }
+                if (array_key_exists('storage', $in)) {
+                    $r = function_exists('storage_setting') ? storage_setting($in['storage']) : null;
+                    if ($r === null) { $err = 'Storage rule: days 0-3650 and number of recordings 0-1000 (0 = no limit).'; return; }
+                    if ($r['footage_days'] === 0 && $r['keep_last'] === 0) unset($c['storage']); else $c['storage'] = $r;
+                }
                 $c['changed'] = time();
                 $list[$ch] = $c;
             } elseif ($op === 'remove') {
@@ -1184,7 +1535,8 @@ if (isset($_GET['streamers'])) {
         'set' => isset($in['enabled']) ? ($in['enabled'] ? 'recording switched ON' : 'recording switched OFF')
             : (isset($in['youtube']) ? 'YouTube upload set to ' . ($in['youtube'] ?: 'none')
             : (isset($in['pc_scan']) ? 'PC scan after each stream: ' . ($in['pc_scan'] === 'ask' ? 'ask' : 'off')
-            : 'Twitch login set to ' . ($in['twitch_auth'] ?? '')))][$op];
+            : (isset($in['storage']) ? 'storage rule: ' . storage_text($in['storage'])
+            : 'Twitch login set to ' . ($in['twitch_auth'] ?? ''))))][$op];
     if (is_dir(REC_DIR . "/recordings/$ch")) {
         @file_put_contents(REC_DIR . "/recordings/$ch/recorder.log", '[' . date('Y-m-d H:i:s') . "] Dashboard: $what\n", FILE_APPEND | LOCK_EX);
     }
@@ -1221,7 +1573,7 @@ if (isset($_GET['moments'])) {
             'count' => (int)($in['count'] ?? 10), 'window' => (int)($in['window'] ?? 30),
             'label' => trim((string)($in['label'] ?? '')), 'title' => !empty($in['title']),
         ];
-        if ($r['channel'] !== '' && !preg_match('/^[a-z0-9_]{1,40}$/', $r['channel'])) action_fail(400, 'Unknown streamer.');
+        if ($r['channel'] !== '' && !preg_match(STREAMER_KEY_RE, $r['channel'])) action_fail(400, 'Unknown streamer.');
         if (!in_array($r['type'], MOMENT_TYPES, true)) action_fail(400, 'Unknown rule type.');
         if ($r['type'] !== 'burst' && $r['value'] === '') action_fail(400, 'Fill in what to look for.');
         if ($len($r['value']) > 100) action_fail(400, 'What to look for: at most 100 characters.');
@@ -1255,6 +1607,150 @@ if (isset($_GET['moments'])) {
         action_fail(400, 'Unknown action.');
     }
     echo json_encode(['ok' => true]);
+    exit;
+}
+
+// ---------------------------------------------------------------- text archive: delete the footage only, or keep it
+if (isset($_GET['footage'])) {
+    $in = check_action_request();
+    if (!function_exists('delete_footage')) action_fail(409, 'archive.php is missing in the recorder folder: upload it next to record.php.');
+    $op = (string)($in['op'] ?? '');
+    $d = recording_dir($in['channel'] ?? null, $in['folder'] ?? null);
+    if (!$d) action_fail(404, 'That recording no longer exists.');
+    $chanDir = dirname($d);
+    if ($op === 'keep') {
+        // Pinned: storage rules leave this recording's footage alone.
+        $mf = "$d/meta.json";
+        $m = read_json($mf);
+        if (!empty($in['keep'])) $m['keep_footage'] = true; else unset($m['keep_footage']);
+        file_put_contents("$mf.tmp", json_encode($m, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        rename("$mf.tmp", $mf);
+        echo json_encode(['ok' => true]);
+        exit;
+    }
+    if ($op !== 'delete') action_fail(400, 'Unknown action.');
+    $st = read_json("$chanDir/state.json");
+    $convertQ = read_json(REC_DIR . '/recordings/.convert_queue.json');
+    $uploadQ = read_json(REC_DIR . '/recordings/.upload_queue.json');
+    $keys = array_unique([$d, REC_DIR . '/recordings/' . basename($chanDir) . '/' . basename($d)]);
+    foreach ($keys as $k) {
+        if ($busy = recording_busy($k, $st, $convertQ)) action_fail(409, "Can't delete the video now: $busy.");
+        if (isset($convertQ[$k])) action_fail(409, "Can't delete the video now: it is waiting for its MP4 conversion (cancel that first).");
+        if (isset($uploadQ[$k])) action_fail(409, "Can't delete the video now: it is waiting for its YouTube upload (cancel that first).");
+    }
+    if (is_file(REC_DIR . '/scan.php')) {
+        require_once REC_DIR . '/scan.php';
+        if (in_array(scan_load($d)['state'] ?? '', ['requested', 'preparing', 'ready', 'scanning'], true)) action_fail(409, "Can't delete the video now: a PC scan is running (cancel it first).");
+    }
+    $freed = delete_footage($d, 'deleted on the dashboard');
+    if ($freed === null) action_fail(500, 'Could not delete all video files in ' . basename($d) . '.');
+    @file_put_contents("$chanDir/recorder.log", sprintf("[%s] Video of %s deleted via the dashboard (%s freed) - chat, transcript and summary are kept\n",
+        date('Y-m-d H:i:s'), basename($d), size_text($freed)), FILE_APPEND | LOCK_EX);
+    echo json_encode(['ok' => true, 'freed' => $freed]);
+    exit;
+}
+
+// ---------------------------------------------------------------- guides: the project's documentation, read in the dashboard
+/** Guide name => [title, path in the repository]. Only these are ever fetched. */
+const GUIDES = [
+    'readme' => ['Overview', 'README.md'], 'dashboard' => ['Using the dashboard', 'docs/dashboard.md'],
+    'platforms' => ['Kick and YouTube Live', 'docs/platforms.md'], 'install-webserver' => ['Install on a web server', 'docs/install-webserver.md'],
+    'install-local' => ['Install on your computer', 'docs/install-local.md'], 'docker' => ['Docker', 'docker/README.md'],
+    'configuration' => ['Configuration', 'docs/configuration.md'], 'twitch-token' => ['Twitch login (ad-free)', 'docs/twitch-token.md'],
+    'youtube' => ['YouTube upload', 'docs/youtube.md'], 'ai-summary' => ['AI summaries and extras', 'docs/ai-summary.md'],
+    'pc-scan' => ['PC scan: subtitles and translation', 'docs/pc-scan.md'], 'pc-tools' => ['PC tools', 'pc-tools/README.md'],
+    'how-it-works' => ['How it works', 'docs/how-it-works.md'], 'security' => ['Security', 'docs/security.md'],
+    'troubleshooting' => ['Troubleshooting', 'docs/troubleshooting.md'], 'changelog' => ['What changed', 'CHANGELOG.md'],
+];
+if (isset($_GET['guide'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $name = (string)$_GET['guide'];
+    $repo = preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', UPDATE_REPO) ? UPDATE_REPO : 'LandonGam3r/stream-recorder';
+    $list = array_map(function ($k, $g) { return ['name' => $k, 'title' => $g[0], 'path' => $g[1]]; }, array_keys(GUIDES), GUIDES);
+    if ($name === 'list') { echo json_encode(['ok' => true, 'guides' => $list]); exit; }
+    // Pictures of the guides (docs/images/...), passed through so the page's own rules (only pictures from here) hold.
+    if ($name === 'img') {
+        $path = (string)($_GET['path'] ?? '');
+        if (!preg_match('#^docs/images/[A-Za-z0-9_-]{1,60}\.(png|jpg|gif|webp)$#', $path, $em)) not_found();
+        $dir = REC_DIR . '/recordings/.guides/' . DASHBOARD_VERSION . '/img';
+        $file = $dir . '/' . basename($path);
+        if (!is_file($file) || time() - filemtime($file) > 86400) {
+            @set_time_limit(30);
+            foreach (['v' . DASHBOARD_VERSION, 'main', 'v2'] as $ref) {
+                $ch = curl_init("https://raw.githubusercontent.com/$repo/$ref/$path");
+                curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+                    CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ['User-Agent: Stream-Recorder-guides']]);
+                $body = curl_exec($ch);
+                $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                curl_close($ch);
+                if ($code === 200 && is_string($body) && strlen($body) > 100 && strlen($body) < 5000000 && @getimagesizefromstring($body)) {
+                    @mkdir($dir, 0755, true);
+                    @file_put_contents($file, $body);
+                    break;
+                }
+            }
+        }
+        if (!is_file($file)) not_found();
+        header('Content-Type: image/' . ($em[1] === 'jpg' ? 'jpeg' : $em[1]));
+        header('Cache-Control: private, max-age=86400');
+        header('X-Content-Type-Options: nosniff');
+        readfile($file);
+        exit;
+    }
+    if (!isset(GUIDES[$name])) { http_response_code(404); echo json_encode(['error' => 'No such guide.']); exit; }
+    // Errors are answered with 200: Cloudflare replaces 5xx answers with its own page.
+    // The guides of this dashboard's version (its release tag), else the newest ones; kept a day on the server.
+    $dir = REC_DIR . '/recordings/.guides/' . DASHBOARD_VERSION;
+    $file = "$dir/$name.json";
+    $c = read_json($file);
+    if (!$c || time() - (int)($c['at'] ?? 0) > 86400) {
+        @set_time_limit(30);
+        // The release tag; before it exists (or for a guide that's new), main, then the v2 development branch.
+        foreach (['v' . DASHBOARD_VERSION, 'main', 'v2'] as $ref) {
+            $ch = curl_init("https://raw.githubusercontent.com/$repo/$ref/" . GUIDES[$name][1]);
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+                CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ['User-Agent: Stream-Recorder-guides']]);
+            $body = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            curl_close($ch);
+            if ($code === 200 && is_string($body) && $body !== '' && strlen($body) < 2000000) {
+                $c = ['at' => time(), 'ref' => $ref, 'text' => $body];
+                @mkdir($dir, 0755, true);
+                @file_put_contents($file, json_encode($c));
+                break;
+            }
+        }
+    }
+    if (empty($c['text'])) { echo json_encode(['error' => 'Could not fetch the guide from GitHub (no internet from the server?). The guides are also on github.com/' . $repo . '.']); exit; }
+    echo json_encode(['ok' => true, 'name' => $name, 'title' => GUIDES[$name][0], 'path' => GUIDES[$name][1], 'text' => $c['text'],
+        'raw' => "https://raw.githubusercontent.com/$repo/{$c['ref']}/", 'web' => "https://github.com/$repo/blob/{$c['ref']}/", 'guides' => $list], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// ---------------------------------------------------------------- where does a bare name exist (Twitch / Kick / YouTube)?
+if (isset($_GET['lookup'])) {
+    $in = check_action_request();
+    if (!function_exists('platform_lookup')) action_fail(409, 'platforms.php is missing or old in the recorder folder: upload the new one next to record.php.');
+    $name = trim((string)($in['name'] ?? ''), " \t@");
+    if (!preg_match('/^[A-Za-z0-9._-]{2,40}$/', $name)) action_fail(400, 'Type a channel name (letters, digits, _ . -), or paste a link.');
+    @set_time_limit(40);
+    echo json_encode(['ok' => true, 'name' => $name, 'found' => platform_lookup($name)], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// ---------------------------------------------------------------- can this server reach Kick and YouTube Live?
+if (isset($_GET['platformtest'])) {
+    $in = check_action_request();
+    if (!function_exists('platform_access_test')) action_fail(409, 'platforms.php is missing in the recorder folder: upload it next to record.php.');
+    $f = REC_DIR . '/recordings/.platform_test.json';
+    $old = read_json($f);
+    if (($in['op'] ?? '') === 'run') {
+        if (time() - (int)($old['checked'] ?? 0) < 20) action_fail(429, 'Tested a moment ago - wait a few seconds.');
+        @set_time_limit(150);
+        $old = ['checked' => time(), 'rows' => platform_access_test()];
+        @file_put_contents($f, json_encode($old));
+    }
+    echo json_encode(['ok' => true, 'test' => $old ?: null]);
     exit;
 }
 
@@ -1401,6 +1897,27 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .airow { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
   .airow select, .airow input { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; font: inherit; font-size: 13px; max-width: 100%; }
   .airow input[type=password] { width: 340px; }
+  .airow .muted, .digests .muted { color: var(--muted); font-size: 12px; }
+  .extras { display: flex; gap: 16px; flex-wrap: wrap; padding: 10px 4px 4px; border-top: 1px solid var(--line); margin-top: 8px; }
+  .ex-thumb img { width: 256px; height: 144px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; }
+  .ex-thumb .rec-sub { max-width: 256px; }
+  .ex-side { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .ex-side details ul { margin: 4px 0; padding-left: 20px; color: var(--muted); }
+  .ex-h { font-weight: 600; margin-top: 6px; }
+  .ex-clip { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 3px 0; }
+  .ex-clip .act { padding: 2px 8px; font-size: 12px; }
+  .ex-clip select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 12px; padding: 2px 4px; }
+  .ex-t { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; min-width: 52px; text-decoration: none; }
+  .ex-t[href]:hover { color: var(--accent); text-decoration: underline; }
+  .ex-title { flex: 1; min-width: 160px; }
+  .ex-made { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,.06); color: var(--muted); }
+  .ex-made.done { color: var(--ok); background: rgba(60,207,145,.12); } .ex-made.failed { color: var(--bad); background: rgba(255,107,107,.12); }
+  .setup .srow { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .setup .sicon { font-weight: 700; width: 18px; text-align: center; flex: none; }
+  .setup .sicon.ok { color: var(--ok); } .setup .sicon.bad { color: var(--bad); } .setup .sicon.opt { color: var(--muted); }
+  .setup .cronline { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+  .checkin { grid-column: 1 / -1; font-size: 13px; color: var(--text); background: rgba(155,135,255,.08); border-left: 3px solid var(--accent); padding: 6px 10px; border-radius: 4px; margin-top: 6px; }
+  .checkin b { color: #b3a8ff; font-weight: 600; }
   .aistatus { font-size: 13px; }
   .aistatus.ok { color: var(--ok); } .aistatus.warn { color: var(--warn); } .aistatus.bad { color: var(--bad); }
   .aibody details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
@@ -1516,9 +2033,27 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .io-table table { width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
   .io-table th { text-align: right; color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
   .io-table th:first-child { text-align: left; }
+  .io-table td.r { width: auto; }
+  .io-table td:first-child, .io-table th:first-child { white-space: nowrap; width: 70px; }
   .empty.pad { padding: 16px; }
   .streamers-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 26px 0 12px; }
   .streamers-head h2 { margin: 0; font-size: 16px; }
+  .rbox.guides { width: min(1000px, 100%); }
+  .rbox.guides .rhead select { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 13px; }
+  .md.doc h2 { font-size: 22px; margin: 4px 0 10px; } .md.doc h3 { font-size: 18px; margin: 22px 0 8px; } .md.doc h4 { font-size: 15px; margin: 16px 0 6px; }
+  .md.doc code { background: rgba(255,255,255,.07); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .md.doc .docpre { background: #0b0c10; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font-size: 13px; white-space: pre; }
+  .md.doc .docscroll { overflow-x: auto; margin: 8px 0 14px; }
+  .md.doc .doctable { border-collapse: collapse; font-size: 13.5px; }
+  .md.doc .doctable th, .md.doc .doctable td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+  .md.doc blockquote { border-left: 3px solid var(--accent, #8f7cff); margin: 8px 0; padding: 2px 12px; color: var(--muted); }
+  .md.doc a { color: #b3a6ff; }
+  .md.doc .docimg { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0 14px; }
+  .md.doc td .docimg { margin: 4px 0; }
+  .md.doc .docicon { width: 72px; height: 72px; border-radius: 16px; display: block; margin: 0 auto 6px; }
+  .rbox.pick { max-width: 520px; height: auto; align-self: flex-start; margin-top: 8vh; }
+  .pick-row { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .pick-row .act { min-width: 90px; }
   #addForm { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   #addForm input[type=text], #addName { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; width: 220px; }
   #addName:focus { outline: none; border-color: var(--accent); }
@@ -1530,6 +2065,40 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .switch.on i { left: 18px; background: var(--ok); }
   .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .b-idle { color: var(--ok); background: rgba(60,207,145,.12); }
+  .plat { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; letter-spacing: .3px; }
+  .plat-kick { color: #53fc18; background: rgba(83,252,24,.12); }
+  .plat-youtube { color: #ff5c5c; background: rgba(255,60,60,.13); }
+  .plat-test { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; margin-top: 6px; }
+  .plat-res { padding: 2px 8px; border-radius: 99px; font-weight: 600; cursor: help; }
+  .plat-res.ok { color: var(--ok); background: rgba(60,207,145,.12); }
+  .plat-res.bad { color: var(--bad, #ff6b6b); background: rgba(255,107,107,.12); }
+  .plat-res.warn { color: var(--warn, #f5b942); background: rgba(245,185,66,.12); }
+  .plat-detail { max-width: 760px; margin-top: 4px; }
+  .text-only { color: var(--warn, #f5b942); }
+  .search-card { padding: 14px 16px; margin-top: 18px; }
+  .search-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .search-head h2 { margin: 0; font-size: 16px; }
+  .search-form { display: flex; gap: 8px; flex: 1; flex-wrap: wrap; align-items: center; }
+  .search-form input { flex: 1; min-width: 200px; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; }
+  .search-form input:focus { outline: none; border-color: var(--accent); }
+  .search-form select { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 13px; }
+  .search-kinds { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .search-kinds .muted { margin-left: auto; font-size: 12px; }
+  .search-res { margin-top: 12px; max-height: 560px; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 8px; }
+  .search-group { margin: 10px 0 14px; }
+  .search-rec { font-size: 13px; margin-bottom: 4px; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .search-rec .act { padding: 1px 8px; font-size: 12px; margin-left: 6px; }
+  .search-hit { display: flex; gap: 10px; padding: 4px 6px; border-radius: 6px; font-size: 13px; }
+  .search-hit:hover { background: rgba(255,255,255,.03); }
+  .search-t { min-width: 56px; color: var(--muted); font-variant-numeric: tabular-nums; text-decoration: none; font-size: 12px; padding-top: 2px; }
+  .search-t:hover { color: var(--accent); text-decoration: underline; }
+  .search-body { flex: 1; color: var(--text); text-decoration: none; min-width: 0; word-wrap: break-word; }
+  .search-body .ctx { color: var(--muted); font-size: 12px; }
+  .search-body .hit { margin: 1px 0; }
+  .search-body mark { background: rgba(255,215,94,.35); color: inherit; border-radius: 2px; }
+  .search-body .kind { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; padding: 1px 5px; border-radius: 4px; margin-right: 6px; background: rgba(155,135,255,.15); color: #b3a8ff; }
+  .search-body .k-speech { background: rgba(60,207,145,.13); color: var(--ok); } .search-body .k-summary { background: rgba(108,182,255,.15); color: #6cb6ff; }
+  .search-body .k-bookmark { background: rgba(255,215,94,.15); color: #ffd75e; } .search-body .k-title { background: rgba(255,159,67,.15); color: #ff9f43; }
   .settings { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
   .settings select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; font-size: 13px; margin-left: 4px; }
   .settings > .act, .settings > .rmconfirm { margin-left: auto; }
@@ -1576,7 +2145,8 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   table { width: 100%; border-collapse: collapse; }
   td { padding: 7px 0; border-top: 1px solid var(--line); vertical-align: top; }
   tr:first-child td { border-top: 0; }
-  td.r { text-align: right; white-space: nowrap; padding-left: 10px; }
+  td.r { text-align: right; padding-left: 10px; width: 300px; }
+  td.r .acts { flex-wrap: wrap; }
   /* Phones: a recording's status and buttons go under its title instead of squeezing it. */
   @media (max-width: 640px) {
     .rectable tr:not(.confirm) td { display: block; }
@@ -1644,7 +2214,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     <span class="chip" id="hToken"></span>
     <span class="chip" id="hCron"></span>
     <span class="updated" id="updated">Loading…</span>
-    <span class="logout"><button class="act" id="logoutBtn" title="Log out in this browser">Log out</button><button class="act" id="logoutAllBtn" title="End every login, on all your devices and browsers">Log out everywhere</button></span>
+    <span class="logout"><button class="act" id="guideBtn" title="The guides: setting up, using the dashboard, Kick and YouTube, AI, troubleshooting">Guides</button><button class="act" id="setupBtn" title="What works, what's missing, and the cron line">Setup check</button><button class="act" id="logoutBtn" title="Log out in this browser">Log out</button><button class="act" id="logoutAllBtn" title="End every login, on all your devices and browsers">Log out everywhere</button></span>
   </div>
 </header>
 <main>
@@ -1654,10 +2224,11 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   <div id="io"></div>
   <div id="scanAsks"></div>
   <div id="alerts"></div>
+  <div id="searchBox"></div>
   <div class="streamers-head">
     <h2>Streamers</h2>
     <form id="addForm" autocomplete="off">
-      <input id="addName" placeholder="Twitch name (twitch.tv/…)" maxlength="40" spellcheck="false">
+      <input id="addName" placeholder="Channel name or link" maxlength="120" spellcheck="false" title="A channel name (you then pick Twitch, Kick or YouTube), or a link: twitch.tv/name, kick.com/name, youtube.com/@name">
       <label class="chk"><input type="checkbox" id="addOn" checked> record right away</label>
       <button class="act add" type="submit">Add streamer</button>
       <span id="addErr" class="del-err"></span>
@@ -2008,15 +2579,195 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   }
   $('#addForm').addEventListener('submit', async e => {
     e.preventDefault();
-    const name = $('#addName').value.trim().replace(/^.*twitch\.tv\//i, '').replace(/[/?#].*$/, '').toLowerCase();
+    const name = $('#addName').value.trim(); // the server reads names and Twitch / Kick / YouTube links
     $('#addErr').textContent = '';
     if (!name) return;
+    // A bare name: look it up on all three, then ask which one. A link or "kick:name" goes straight in.
+    if (/^@?[A-Za-z0-9._-]{2,40}$/.test(name) && lastData && lastData.platforms_ready) return choosePlatform(name);
+    addStreamer(name);
+  });
+  async function addStreamer(key) {
     try {
-      await post('?streamers=1', { op: 'add', channel: name, enabled: $('#addOn').checked });
+      await post('?streamers=1', { op: 'add', channel: key, enabled: $('#addOn').checked });
       $('#addName').value = '';
       await load();
     } catch (err) { $('#addErr').textContent = err.message; }
-  });
+  }
+  /** The platform picker for a bare name: where it was found (and whether it's live), one click to add. */
+  async function choosePlatform(name) {
+    const ov = el('div', 'reader'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const box = el('div', 'rbox pick'), head = el('div', 'rhead');
+    head.append(el('span', 'rtitle', 'Add "' + name.replace(/^@/, '') + '" from…'));
+    const x = el('button', 'act', '✕ Close'); head.append(x);
+    const body = el('div', 'rbody'); body.append(el('p', 'muted', 'Looking for this name on Twitch, Kick and YouTube…'));
+    box.append(head, body); ov.append(box);
+    const close = () => { ov.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    x.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); });
+    document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov);
+    let j;
+    try { j = await post('?lookup=1', { name }); }
+    catch (e) { body.replaceChildren(el('p', 'del-err', e.message)); return; }
+    body.replaceChildren();
+    const have = new Set((lastData.channels || []).map(c => c.name));
+    const labels = { twitch: 'Twitch', kick: 'Kick', youtube: 'YouTube' };
+    let any = false;
+    Object.entries(j.found).forEach(([p, r]) => {
+      const row = el('div', 'pick-row');
+      const b = el('button', 'act' + (r.found ? ' add' : ''), labels[p]);
+      const info = el('span', r.found ? null : 'muted');
+      if (!r.key) { b.disabled = true; info.textContent = 'not a valid ' + labels[p] + ' name'; }
+      else if (have.has(r.key)) { b.disabled = true; info.textContent = 'already in your list'; }
+      else if (r.found === true) { any = true; info.textContent = 'found: ' + r.display + (r.live ? ' · live now' : ''); }
+      else if (r.found === null) info.textContent = 'could not check (' + labels[p] + ' didn\'t answer) - add anyway?';
+      else info.textContent = 'no channel with this name';
+      if (r.found === false && r.key) b.disabled = true;
+      b.onclick = () => { close(); addStreamer(r.key); };
+      row.append(b, info);
+      body.append(row);
+    });
+    const unsure = Object.values(j.found).some(r => r.found === null && r.key && !have.has(r.key));
+    body.append(el('p', 'muted', any ? 'Pick one; add the name again to record it on another platform too.'
+      : unsure ? 'Not found where it could be checked. If you know it exists on a platform that didn\'t answer, add it anyway, or paste a link.'
+      : 'Not found anywhere. Check the spelling, or paste a link to the channel.'));
+  }
+
+  // ---- Kick / YouTube Live: can this server reach them?
+  let platBusy = false, platErr = null, platBox = null;   // lives in the Setup check window
+  function renderPlatTest(data) {
+    const box = platBox; if (!box) return; box.replaceChildren();
+    if (!data.platforms_ready) return;
+    const t = data.platform_test;
+    const usesOther = data.channels.some(c => c.platform && c.platform.platform !== 'twitch');
+    const b = el('button', 'act', platBusy ? 'Testing…' : 'Test Kick / YouTube access');
+    b.disabled = platBusy;
+    b.title = 'Checks whether this server can reach Kick, YouTube Live, Twitch viewer counts and the emote services';
+    b.onclick = async () => {
+      platBusy = true; platErr = null; renderPlatTest(lastData);
+      try { const j = await post('?platformtest=1', { op: 'run' }); lastData.platform_test = j.test; }
+      catch (e) { platErr = e.message; }
+      platBusy = false; renderPlatTest(lastData);
+    };
+    const row = el('div', 'plat-test');
+    row.append(b);
+    if (t && t.rows) {
+      Object.entries(t.rows).forEach(([k, r]) => {
+        const name = { kick: 'Kick', youtube: 'YouTube Live', viewers: 'Viewer counts', emotes: 'Emote pictures' }[k] || k;
+        const it = el('span', 'plat-res ' + (r.ok === true ? 'ok' : r.ok === false ? 'bad' : 'warn'), name + ': ' + (r.ok === true ? 'works' : r.ok === false ? (k === 'kick' || k === 'youtube' ? 'blocked' : 'not working') : 'not sure'));
+        it.title = r.detail; row.append(it);
+      });
+      row.append(el('span', 'muted', 'tested ' + ago(t.checked, Math.max(data.now, t.checked))));
+    } else if (usesOther) row.append(el('span', 'muted', 'not tested yet'));
+    if (platErr) row.append(el('span', 'del-err', platErr));
+    box.append(row);
+    if (t && t.rows) {
+      const bad = Object.entries(t.rows).filter(([, r]) => r.ok !== true);
+      if (bad.length) { const d = el('div', 'rec-sub plat-detail'); bad.forEach(([, r]) => d.append(el('div', null, r.detail))); box.append(d); }
+    }
+  }
+  const STORAGE_PRESETS = [['0/0', 'Keep video forever'], ['7/0', 'Video: delete after 7 days'], ['30/0', 'Video: delete after 30 days'],
+    ['90/0', 'Video: delete after 90 days'], ['365/0', 'Video: delete after a year'], ['0/5', 'Video: keep the newest 5'],
+    ['0/10', 'Video: keep the newest 10'], ['0/25', 'Video: keep the newest 25']];
+  async function footageAction(c, r, body) {
+    const key = c.name + '/' + r.folder;
+    deleting = true; deleteError = null; render(lastData);
+    try { await post('?footage=1', Object.assign({ channel: c.name, folder: r.folder }, body)); if (body.op === 'delete') pendingDelete = null; }
+    catch (e) { deleteError = e.message; pendingDelete = key; }
+    deleting = false;
+    await load();
+  }
+
+  // ---- search the text of all recordings
+  const SEARCH_KINDS = [['chat', 'Chat'], ['speech', 'Spoken words'], ['summary', 'Summaries'], ['title', 'Titles'], ['bookmark', 'Bookmarks']];
+  let searchState = { q: '', busy: false, res: null, err: null, by: 'text', in: '', kinds: SEARCH_KINDS.map(k => k[0]) };
+  function buildSearch() {
+    const box = $('#searchBox'); box.replaceChildren();
+    const card = el('div', 'card search-card');
+    const head = el('div', 'search-head');
+    head.append(el('h2', null, 'Search all recordings'));
+    const form = el('form', 'search-form'); form.autocomplete = 'off';
+    const inp = el('input'); inp.type = 'search'; inp.placeholder = searchState.by === 'name' ? 'A username…' : 'A word or phrase…'; inp.value = searchState.q; inp.maxLength = 100; inp.spellcheck = false; inp.id = 'searchQ';
+    const by = el('select'); [['text', 'in the text'], ['name', 'by username']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; by.append(o); }); by.value = searchState.by;
+    by.title = 'Search the words, or everything a chatter wrote';
+    by.onchange = () => { searchState.by = by.value; inp.placeholder = by.value === 'name' ? 'A username…' : 'A word or phrase…'; };
+    const where = el('select'); where.id = 'searchIn'; const o0 = el('option', null, 'All streamers'); o0.value = ''; where.append(o0);
+    (lastData ? lastData.channels : []).forEach(c => { const o = el('option', null, c.platform && c.platform.platform !== 'twitch' ? c.platform.label + ' ' + c.platform.name : c.name); o.value = c.name; where.append(o); });
+    where.value = searchState.in; where.onchange = () => { searchState.in = where.value; };
+    const go = el('button', 'act add', searchState.busy ? 'Searching…' : 'Search'); go.type = 'submit'; go.disabled = searchState.busy;
+    form.append(inp, by, where, go);
+    form.onsubmit = e => { e.preventDefault(); runSearch(inp.value.trim()); };
+    head.append(form);
+    card.append(head);
+    const kinds = el('div', 'search-kinds');
+    SEARCH_KINDS.forEach(([k, label]) => {
+      const l = el('label', 'chk'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = searchState.kinds.includes(k);
+      cb.onchange = () => { searchState.kinds = SEARCH_KINDS.map(x => x[0]).filter(x => x === k ? cb.checked : searchState.kinds.includes(x)); };
+      l.append(cb, ' ' + label); kinds.append(l);
+    });
+    kinds.append(el('span', 'muted', 'Text stays searchable after a video is deleted.'));
+    card.append(kinds);
+    if (searchState.err) card.append(el('div', 'del-err pad', searchState.err));
+    if (searchState.res) card.append(searchResults(searchState.res));
+    box.append(card);
+  }
+  async function runSearch(q) {
+    if (q.length < 2) { searchState.err = 'Type at least 2 characters.'; buildSearch(); return; }
+    searchState.q = q; searchState.busy = true; searchState.err = null; buildSearch();
+    try {
+      const u = '?search=1&q=' + encodeURIComponent(q) + '&by=' + searchState.by + '&in=' + encodeURIComponent(searchState.in) + '&kinds=' + searchState.kinds.join(',');
+      const r = await fetch(u, { credentials: 'same-origin' });
+      const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+      if (!j.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      searchState.res = j;
+    } catch (e) { searchState.err = e.message; searchState.res = null; }
+    searchState.busy = false; buildSearch();
+  }
+  function searchResults(j) {
+    const wrap = el('div', 'search-res');
+    const kindName = { chat: 'chat', speech: 'spoken', summary: 'summary', title: 'title', bookmark: 'bookmark' };
+    wrap.append(el('div', 'rec-sub', j.hits.length ? j.hits.length + (j.more ? '+' : '') + ' found in ' + new Set(j.hits.map(h => h.channel + '/' + h.folder)).size + ' recording(s)'
+      + (j.more ? ' - showing the first ones (newest recordings first); narrow the search for more' : '') : 'Nothing found in ' + j.total + ' recording(s).'));
+    const q = searchState.q.toLowerCase();
+    const mark = (parent, text) => {
+      if (searchState.by === 'name') { parent.append(text); return; }
+      const lo = text.toLowerCase(); let i = 0, k;
+      while ((k = lo.indexOf(q, i)) !== -1) { if (k > i) parent.append(text.slice(i, k)); parent.append(el('mark', null, text.slice(k, k + q.length))); i = k + q.length; }
+      if (i < text.length) parent.append(text.slice(i));
+    };
+    let group = null, gkey = '';
+    j.hits.forEach(h => {
+      const key = h.channel + '/' + h.folder;
+      if (key !== gkey) {
+        gkey = key; group = el('div', 'search-group');
+        const t = el('div', 'search-rec');
+        const chan = (lastData && lastData.channels.find(c => c.name === h.channel)) || null;
+        const who = chan && chan.platform && chan.platform.platform !== 'twitch' ? chan.platform.label + ' ' + chan.platform.name : h.channel;
+        t.append(el('b', null, h.title || h.folder), el('span', 'muted', ' · ' + who + (h.started ? ' · ' + h.started.slice(0, 16) : '') + (h.text_only ? ' · text only' : '')));
+        const tl = el('a', 'act', 'Text'); tl.href = '?ch=' + encodeURIComponent(h.channel) + '&text=' + encodeURIComponent(h.folder); tl.target = '_blank'; tl.rel = 'noopener';
+        t.append(' ', tl);
+        group.append(t); wrap.append(group);
+      }
+      const row = el('div', 'search-hit');
+      const tab = h.kind === 'speech' ? 'speech' : h.kind === 'chat' ? 'chat' : h.kind === 'bookmark' ? 'moments' : 'summary';
+      const textUrl = '?ch=' + encodeURIComponent(h.channel) + '&text=' + encodeURIComponent(h.folder) + '#tab=' + tab + (h.t != null ? '&t=' + Math.floor(h.t) : '') + '&q=' + encodeURIComponent(searchState.by === 'name' ? '' : searchState.q);
+      const time = el('a', 'search-t', h.t != null ? hms(h.t) : '—');
+      if (h.t != null && h.video) { time.href = '?ch=' + encodeURIComponent(h.channel) + '&play=' + encodeURIComponent(h.folder) + '#t=' + Math.max(0, Math.floor(h.t) - 5); time.title = 'Play from here'; }
+      else { time.href = textUrl; time.title = 'Show it in the text view'; }
+      time.target = '_blank'; time.rel = 'noopener';
+      const body = el('a', 'search-body'); body.href = textUrl; body.target = '_blank'; body.rel = 'noopener'; body.title = 'Show it with what was around it';
+      (h.before || []).forEach(x => body.append(el('div', 'ctx', x)));
+      const main = el('div', 'hit');
+      main.append(el('span', 'kind k-' + h.kind, kindName[h.kind]));
+      if (h.name) { main.append(el('b', null, h.name + ': ')); }
+      mark(main, h.text);
+      body.append(main);
+      (h.after || []).forEach(x => body.append(el('div', 'ctx', x)));
+      row.append(time, body);
+      group.append(row);
+    });
+    return wrap;
+  }
+  function hms(s) { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); }
 
   // ---- PC scan
   const SCAN_ACTIVE = ['requested', 'preparing', 'ready', 'scanning'];
@@ -2122,6 +2873,66 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     }
     return box;
   }
+  /** Chapters, thumbnail and clips from the summary, with buttons to cut clips and Shorts. */
+  let clipErr = {};
+  function extrasBox(c, r) {
+    const x = r.extras, box = el('div', 'extras');
+    const fileUrl = n => '?ch=' + encodeURIComponent(c.name) + '&file=' + encodeURIComponent(r.folder) + '&name=' + encodeURIComponent(n);
+    const playAt = t => r.playable ? '?ch=' + encodeURIComponent(c.name) + '&play=' + encodeURIComponent(r.folder) + '#t=' + Math.max(0, t - 3) : null;
+    if (x.thumbnail) {
+      const th = el('div', 'ex-thumb');
+      const img = el('img'); img.src = fileUrl('thumbnail.jpg') + '&v=' + x.thumbnail; img.alt = 'Thumbnail'; img.loading = 'lazy';
+      const a = el('a'); a.href = fileUrl('thumbnail.jpg') + '&dl=1'; a.title = 'Download the thumbnail'; a.append(img);
+      th.append(a, el('div', 'rec-sub', 'Thumbnail' + (x.thumbnail_text ? ': "' + x.thumbnail_text + '"' : '') + (r.youtube && r.youtube.thumbnail ? ' · YouTube: ' + r.youtube.thumbnail : '') + (x.thumbnail_note ? ' · ' + x.thumbnail_note : '')));
+      box.append(th);
+    }
+    const side = el('div', 'ex-side');
+    if (x.chapters && x.chapters.length) {
+      const d = el('details'); d.append(el('summary', null, 'YouTube chapters (' + x.chapters.length + ')' + (r.youtube ? '' : ' - added when it is uploaded')));
+      const ul = el('ul'); x.chapters.forEach(([t, title]) => ul.append(el('li', null, hms(t) + ' ' + title))); d.append(ul); side.append(d);
+    }
+    if (x.clips && x.clips.length) {
+      side.append(el('div', 'ex-h', 'Clips Claude picked'));
+      const accts = lastData.youtube_accounts || [];
+      x.clips.forEach(([a, b, title], i) => {
+        const row = el('div', 'ex-clip');
+        const t = el('a', 'ex-t', hms(a)); const u = playAt(a); if (u) { t.href = u; t.target = '_blank'; t.rel = 'noopener'; t.title = 'Watch this moment'; }
+        row.append(t, el('span', 'ex-title', title + ' (' + (b - a) + ' s)'));
+        const made = (x.made || []).filter(m => m.i === i);
+        made.forEach(m => {
+          const tag = el('span', 'ex-made ' + m.state, (m.kind === 'short' ? 'Short' : 'Clip') + ': ' + ({ queued: 'waiting (cut when nothing is recording)', cutting: 'being cut…', done: 'ready', failed: 'failed' }[m.state] || m.state));
+          if (m.error) tag.title = m.error;
+          row.append(tag);
+          if (m.file) { const dl = el('a', 'act', 'Download'); dl.href = fileUrl('clips/' + m.id + '.mp4') + '&dl=1'; row.append(dl); const w = el('a', 'act', 'Watch'); w.href = fileUrl('clips/' + m.id + '.mp4'); w.target = '_blank'; w.rel = 'noopener'; row.append(w); }
+          if (m.youtube && m.youtube.url) { const y = el('a', 'act', 'YouTube'); y.href = m.youtube.url; y.target = '_blank'; y.rel = 'noopener noreferrer'; row.append(y); }
+          else if (m.upload && m.state === 'done') row.append(el('span', 'rec-sub', 'uploading to ' + m.upload + '…'));
+          if (m.state !== 'cutting') { const del = el('button', 'act del', '✕'); del.title = 'Delete this ' + (m.kind === 'short' ? 'Short' : 'clip'); del.onclick = () => clipAction(c, r, { op: 'clip_delete', id: m.id }); row.append(del); }
+        });
+        if (r.playable) {
+          const has = k => made.some(m => m.kind === k && m.state !== 'failed');
+          if (!has('clip')) { const b1 = el('button', 'act', 'Cut clip'); b1.title = 'Cut this moment as it was recorded (fast, no quality loss)'; b1.onclick = () => clipAction(c, r, { op: 'clip', index: i, kind: 'clip' }); row.append(b1); }
+          if (!has('short')) {
+            const b2 = el('button', 'act', 'Make Short'); b2.title = 'Vertical 9:16 from the middle of the picture, for YouTube Shorts';
+            const sel = el('select'); sel.title = 'Upload the Short to YouTube?';
+            [['', 'keep here'], ...accts.map(a => [a.name, 'upload to ' + a.name])].forEach(([v, l]) => { const o = el('option', null, l); o.value = v; sel.append(o); });
+            b2.onclick = () => clipAction(c, r, { op: 'clip', index: i, kind: 'short', upload: sel.value });
+            row.append(b2); if (accts.length) row.append(sel);
+          }
+        }
+        side.append(row);
+      });
+      const err = clipErr[c.name + '/' + r.folder]; if (err) side.append(el('div', 'del-err', err));
+      side.append(el('div', 'rec-sub', 'Clips are cut on the server when nothing is recording. Shorts are re-encoded vertically (a minute or two each); uploads go private, like the streams.'));
+    }
+    box.append(side);
+    return box;
+  }
+  async function clipAction(c, r, body) {
+    const key = c.name + '/' + r.folder; delete clipErr[key];
+    try { await post('?aiextra=1', Object.assign({ channel: c.name, folder: r.folder }, body)); } catch (e) { clipErr[key] = e.message; }
+    await load();
+  }
+
   function summaryRow(c, r) {
     const key = c.name + '/' + r.folder, ai = r.ai;
     const tr = el('tr', 'sumrow'), td = el('td'); td.colSpan = 2; tr.append(td);
@@ -2149,7 +2960,10 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     const pc = el('button', 'act', 'Summarize on this PC'); pc.title = 'Free, with Chrome\'s built-in AI (shorter, no pictures)'; pc.onclick = () => summarize(c, r, true);
     const del = el('button', 'act del', 'Delete summary'); del.onclick = () => { if (confirm('Delete this summary?')) { openSummary = null; aiAction('delete', c.name, r.folder); } };
     const close = el('button', 'act', 'Close'); close.onclick = () => { openSummary = null; render(lastData); };
-    f.append(read, again);
+    const ask = el('a', 'act', 'Ask about it'); ask.href = '?ch=' + encodeURIComponent(c.name) + '&text=' + encodeURIComponent(r.folder) + '#tab=ask';
+    ask.target = '_blank'; ask.rel = 'noopener'; ask.title = 'Ask Claude questions about this stream (answers with times you can click)';
+    f.append(read, ask, again);
+    if (r.extras) td.append(extrasBox(c, r));
     if (k.set || k.pending) f.append(pc);
     f.append(del, close);
     td.append(f);
@@ -2158,6 +2972,20 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   }
 
   /** The summary large, over the page; Esc, the ✕ or a click beside it closes it. */
+  /** A Markdown text in the large reading window (weekly digest). */
+  function openTextReader(title, text) {
+    const ov = el('div', 'reader'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const box = el('div', 'rbox'), head = el('div', 'rhead');
+    head.append(el('span', 'rtitle', title));
+    const x = el('button', 'act', '✕ Close'); head.append(x);
+    const body = el('div', 'rbody'); body.append(mdRender(text, null));
+    box.append(head, body); ov.append(box);
+    const close = () => { ov.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    x.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); });
+    document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov); x.focus();
+  }
+
   function openReader(c, r, text) {
     const ov = el('div', 'reader'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
     const box = el('div', 'rbox');
@@ -2193,6 +3021,16 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     const [picL, pics] = sw('Include pictures from the video', 'A picture every few minutes, so Claude also sees what was on screen (a few tenths of a cent extra)');
     const model = el('select'); model.title = 'Which Claude model writes the summaries';
     const r1 = el('div', 'airow'); r1.append(autoL, picL, model);
+    const [chapL, chap] = sw('YouTube chapters', 'The YouTube upload waits for the summary (at most 2 hours), so the video gets chapters in its description');
+    const [thL, th] = sw('Thumbnail on YouTube', 'Claude picks the most eye-catching picture and a few words; it is set on the YouTube video (needs a verified YouTube channel)');
+    const [ciL, ci] = sw('Live check-ins', 'While a stream is live: every 30 minutes a few sentences on what is happening, going by the chat (about $0.001-0.01 each), on the streamer\'s card');
+    const [dgL, dg] = sw('Weekly digest', 'Every Monday: the past week\'s streams in one overview, from their summaries (about a cent)');
+    const r2 = el('div', 'airow'); r2.append(el('span', 'muted', 'Also:'), chapL, thL, ciL, dgL);
+    chap.onchange = () => save({ chapters: chap.checked });
+    th.onchange = () => save({ thumbnail: th.checked });
+    ci.onchange = () => save({ checkins: ci.checked });
+    dg.onchange = () => save({ digest: dg.checked });
+    const digests = el('div', 'airow digests');
     const save = async (body) => { try { await post('?aisummary=1', Object.assign({ op: 'settings' }, body)); } catch (e) { status.textContent = e.message; } await load(); };
     auto.onchange = () => save({ auto: auto.checked });
     pics.onchange = () => save({ pictures: pics.checked });
@@ -2229,10 +3067,10 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
      'It\'s a smaller model with a short memory: it summarises the stream in 10-minute pieces and then combines those, without pictures. Good for an overview, less detailed than Claude.',
      'It reads English, German, Spanish, French and Japanese; for other languages it uses the English translation from the PC scan.'].forEach(t => ul.append(el('li', null, t)));
     pc.append(ul);
-    body.append(status, r1, kf, how, pc);
+    body.append(status, r1, r2, digests, kf, how, pc);
     card.append(body);
     $('#aiBox').append(card);
-    aiUI = { card, status, auto, pics, model, ki, kr, kb };
+    aiUI = { card, status, auto, pics, model, ki, kr, kb, chap, th, ci, dg, r2, digests, digestKey: '' };
   }
   function renderAi(data) {
     const ai = data.ai_summary;
@@ -2254,6 +3092,30 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     u.kr.style.display = k.set || k.pending ? '' : 'none';
     u.kb.textContent = k.set ? 'Replace key' : 'Save key';
     u.auto.disabled = !(k.set || k.pending);
+    u.r2.style.display = ai.extras ? '' : 'none';
+    u.chap.checked = !!ai.settings.chapters; u.th.checked = !!ai.settings.thumbnail; u.ci.checked = !!ai.settings.checkins; u.dg.checked = !!ai.settings.digest;
+    [u.chap, u.th, u.ci, u.dg].forEach(x => { x.disabled = !(k.set || k.pending); });
+    const dkey = JSON.stringify([ai.digests, ai.digest_pending, k.set]);
+    if (ai.extras && dkey !== u.digestKey) {
+      u.digestKey = dkey;
+      u.digests.replaceChildren();
+      if (ai.digests.length || k.set) u.digests.append(el('span', 'muted', 'Weekly digests:'));
+      ai.digests.slice(0, 6).forEach(d => {
+        const b = el('button', 'act', d.week.replace('-W', ' week ')); b.title = 'Read the digest of ' + d.week;
+        b.onclick = async () => {
+          try { const j = await post('?aiextra=1', { op: 'digest_read', week: d.week }); openTextReader('Weekly digest · ' + d.week, j.text); }
+          catch (e) { alert(e.message); }
+        };
+        u.digests.append(b);
+      });
+      if (k.set) {
+        const now = el('button', 'act', ai.digest_pending ? 'Writing…' : (ai.digests.some(d => d.week === ai.last_week) ? 'Write last week\'s again' : 'Write last week\'s now'));
+        now.disabled = ai.digest_pending;
+        now.title = 'Claude writes the digest of last week (' + ai.last_week + ') within a minute or two';
+        now.onclick = async () => { try { await post('?aiextra=1', { op: 'digest_now', week: ai.last_week }); } catch (e) { alert(e.message); } await load(); };
+        u.digests.append(now);
+      }
+    }
     u.auto.parentNode.title = u.auto.disabled ? 'Needs an API key (automatic summaries are made by Claude on the server)' : 'After a stream (and after your PC-scan choice), Claude writes the summary';
   }
 
@@ -2278,6 +3140,30 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   };
   function renderNotices(data) {
     const box = $('#notices'); box.replaceChildren();
+    // A newer version on GitHub (once a day), and the two halves of this installation at different versions.
+    const v = data.version || {};
+    if (v.update && v.update.newer) {
+      let hidden = ''; try { hidden = localStorage.getItem('stream-dash-update-hidden') || ''; } catch (e) {}
+      if (hidden !== v.update.latest) {
+        const n = el('div', 'notice info');
+        n.append(el('span', null, 'Stream Recorder ' + v.update.latest + ' is available (you have ' + v.dashboard + '). '));
+        const a = el('a', null, 'What\'s new and how to update'); a.href = v.update.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        const x = el('button', 'act', 'Hide'); x.onclick = () => { try { localStorage.setItem('stream-dash-update-hidden', v.update.latest); } catch (e) {} render(lastData); };
+        n.append(a, ' ', x); box.append(n);
+      }
+    }
+    if (v.recorder && v.dashboard && v.recorder !== v.dashboard) {
+      const n = el('div', 'notice bad');
+      n.append(el('span', null, 'The recorder (record.php ' + v.recorder + ') and this dashboard (' + v.dashboard + ') are different versions: upload all files of the new version, both folders.'));
+      box.append(n);
+    }
+    const bad = ((data.setup || {}).checks || []).filter(c => c.ok === false);
+    if (bad.length) {
+      const n = el('div', 'notice bad');
+      n.append(el('span', null, 'Setup: ' + bad.map(c => c.title).join(', ') + (bad.length === 1 ? ' needs' : ' need') + ' attention. '));
+      const b = el('button', 'act', 'Open the setup check'); b.onclick = () => openSetup(lastData); n.append(b);
+      box.append(n);
+    }
     if (data.webroot_risk) {
       const n = el('div', 'notice bad');
       n.append(el('span', null, 'The recorder folder is inside your website\'s folder. Recordings and the secret/ folder could be downloadable on servers that ignore .htaccess (e.g. nginx). Move it next to public_html (docs/install-webserver.md).'));
@@ -2292,6 +3178,181 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       box.append(n);
     }
   }
+
+  /** The setup check: every item with how to fix it, and a cron line with a new REC_KEY made in this browser. */
+  function openSetup(data) {
+    const s = data.setup || { checks: [], paths: {} };
+    const ov = el('div', 'reader'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const box = el('div', 'rbox'), head = el('div', 'rhead');
+    head.append(el('span', 'rtitle', 'Setup check · dashboard ' + ((data.version || {}).dashboard || '') + ', recorder ' + ((data.version || {}).recorder || '?')));
+    const x = el('button', 'act', '✕ Close'); head.append(x);
+    const body = el('div', 'rbody setup');
+    s.checks.forEach(c => {
+      const row = el('div', 'srow');
+      row.append(el('span', 'sicon ' + (c.ok === true ? 'ok' : c.ok === false ? 'bad' : 'opt'), c.ok === true ? '✓' : c.ok === false ? '✗' : '–'));
+      const t = el('div'); t.append(el('b', null, c.title), el('div', 'rec-sub', c.detail)); row.append(t);
+      body.append(row);
+    });
+    if (data.platforms_ready) {
+      body.append(el('h3', null, 'Kick and YouTube Live'));
+      body.append(el('p', 'rec-sub', 'Whether this server can reach Kick, YouTube Live (down to the video itself), Twitch viewer counts and the emote services.'));
+      const pt = el('div'); pt.id = 'platTest'; body.append(pt);
+      platBox = pt; renderPlatTest(data);
+    }
+    body.append(el('h3', null, 'The cron line'));
+    body.append(el('p', 'rec-sub', 'One line, every minute (cPanel: Cron Jobs). Only needed when you set it up or move the recorder. ' + (s.paths.rec_key === 'ok' || s.paths.rec_key === 'weak'
+      ? 'Your REC_KEY is set: keep using the same one, or stored tokens can\'t be read.' : 'The REC_KEY below is new and random, made in this browser: save it somewhere safe.')));
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', a = new Uint8Array(24); crypto.getRandomValues(a);
+    const key = [...a].map(n => chars[n % chars.length]).join('');
+    const keep = s.paths.rec_key === 'ok' || s.paths.rec_key === 'weak';   // already set: never suggest a new one (stored keys would be lost)
+    if (s.paths.docker) body.append(el('p', 'rec-sub', 'This runs in Docker: there is no cron line - the container runs the recorder every minute. REC_KEY goes in docker/.env (see docker/README.md).'));
+    const line = '* * * * * REC_KEY=' + (keep ? '<your current REC_KEY>' : key) + ' ' + (s.paths.php || '/usr/local/bin/php') + ' -q ' + s.paths.record + ' >> ' + s.paths.log + ' 2>&1';
+    const pre = el('pre', 'cronline', line); body.append(pre);
+    const cp = el('button', 'act', 'Copy'); cp.onclick = () => navigator.clipboard.writeText(line).then(() => { cp.textContent = 'Copied'; });
+    body.append(cp);
+    box.append(head, body); ov.append(box);
+    const close = () => { ov.remove(); platBox = null; document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    x.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); });
+    document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov); x.focus();
+  }
+  $('#setupBtn').onclick = () => { if (lastData) openSetup(lastData); };
+
+  // ---- Guides: the project's docs, read here (fetched from GitHub for this version, kept a day)
+  /** Markdown of the docs as page elements (never as HTML): headings, lists, tables, code, links. */
+  function docRender(md, ctx) {
+    const box = el('div', 'md doc');
+    const slug = t => t.toLowerCase().replace(/[^\w\- ]/g, '').replace(/ /g, '-');
+    const inline = (parent, s) => {
+      const re = /(`[^`]+`|!\[[^\]]*\]\([^)\s]+\)|\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|<b>[^<]*<\/b>)/g;
+      let last = 0, m;
+      while ((m = re.exec(s))) {
+        if (m.index > last) parent.append(s.slice(last, m.index));
+        const t = m[0];
+        if (t[0] === '`') parent.append(el('code', null, t.slice(1, -1)));
+        else if (t.startsWith('**')) parent.append(el('b', null, t.slice(2, -2)));
+        else if (t.startsWith('<b>')) parent.append(el('b', null, t.slice(3, -4)));
+        else if (t[0] === '*') parent.append(el('i', null, t.slice(1, -1)));
+        else {
+          const img = t[0] === '!', mm = /^!?\[([^\]]*)\]\(([^)\s]+)\)$/.exec(t);
+          const pic = img ? ctx.picture(mm[2]) : null;
+          if (pic) { const im = el('img', 'docimg'); im.src = pic; im.alt = mm[1]; im.loading = 'lazy'; const a = el('a'); a.href = pic; a.target = '_blank'; a.rel = 'noopener'; a.append(im); parent.append(a); }
+          else {
+            const a = el('a', null, img ? '🖼 ' + (mm[1] || 'picture') : null);
+            if (!img) inline(a, mm[1]);
+            ctx.link(a, mm[2], img);
+            parent.append(a);
+          }
+        }
+        last = re.lastIndex;
+      }
+      if (last < s.length) parent.append(s.slice(last));
+    };
+    const lines = String(md).replace(/<!--[\s\S]*?-->/g, '').split('\n');
+    let i = 0, lists = [];
+    const endLists = () => { lists = []; };
+    while (i < lines.length) {
+      const line = lines[i].replace(/\s+$/, '');
+      let m;
+      if (/^```/.test(line)) {
+        endLists();
+        const code = []; i++;
+        while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
+        i++;
+        box.append(el('pre', 'docpre', code.join('\n')));
+        continue;
+      }
+      if (!line.trim()) { endLists(); i++; continue; }
+      if (/^\s*<\/?(p|h1|img|a|div|br)\b/i.test(line)) {   // the README's centred HTML header: keep only its text (and the icon)
+        const src = /<img[^>]+src="([^"]+)"/i.exec(line), pic = src ? ctx.picture(src[1]) : null;
+        if (pic && /icon/.test(src[1])) { const im = el('img', 'docicon'); im.src = pic; im.alt = ''; box.append(im); i++; continue; }
+        const t = line.replace(/<[^>]*>/g, '').trim(); if (t) { const p = el('p'); inline(p, t); box.append(p); }
+        i++; continue;
+      }
+      if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) {
+        endLists();
+        const h = el(['h2', 'h3', 'h4', 'h4'][m[1].length - 1]); h.id = 'g-' + slug(m[2]); inline(h, m[2]); box.append(h); i++; continue;
+      }
+      if (/^\|/.test(line)) {
+        endLists();
+        const rows = [];
+        while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
+        const t = el('table', 'doctable');
+        rows.filter(r => !/^\|[\s:|-]+\|?\s*$/.test(r)).forEach((r, n) => {
+          const tr = el('tr');
+          r.replace(/^\||\|\s*$/g, '').split(/(?<!\\)\|/).forEach(cell => { const c = el(n === 0 ? 'th' : 'td'); inline(c, cell.trim().replace(/\\\|/g, '|')); tr.append(c); });
+          t.append(tr);
+        });
+        const wrap = el('div', 'docscroll'); wrap.append(t); box.append(wrap); continue;
+      }
+      if ((m = /^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(line))) {
+        const depth = Math.floor(m[1].length / 2), ordered = /\d/.test(m[2]);
+        while (lists.length > depth + 1) lists.pop();
+        if (lists.length < depth + 1) {
+          const l = el(ordered ? 'ol' : 'ul');
+          if (lists.length) { const lis = lists[lists.length - 1].children; (lis[lis.length - 1] || lists[lists.length - 1]).append(l); } else box.append(l);
+          lists.push(l);
+        }
+        const li = el('li'); inline(li, m[3]); lists[lists.length - 1].append(li); i++; continue;
+      }
+      if ((m = /^>\s?(.*)$/.exec(line))) { endLists(); const q = el('blockquote'); inline(q, m[1]); box.append(q); i++; continue; }
+      if (lists.length && /^\s{2,}\S/.test(lines[i])) {   // continuation of a list item
+        const l = lists[lists.length - 1], li = l.lastElementChild; if (li) { li.append(' '); inline(li, line.trim()); } i++; continue;
+      }
+      endLists();
+      const p = el('p'); inline(p, line.trim()); box.append(p); i++;
+    }
+    return box;
+  }
+  async function openGuides(start) {
+    const ov = el('div', 'reader'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const box = el('div', 'rbox guides'), head = el('div', 'rhead');
+    const sel = el('select'); sel.title = 'Choose a guide';
+    const gh = el('a', 'act', 'On GitHub'); gh.target = '_blank'; gh.rel = 'noopener';
+    const x = el('button', 'act', '✕ Close');
+    const title = el('span', 'rtitle', 'Guides');
+    head.append(title, sel, gh, x);
+    const body = el('div', 'rbody');
+    box.append(head, body); ov.append(box);
+    const close = () => { ov.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
+    const esc = e => { if (e.key === 'Escape') close(); };
+    x.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); });
+    document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov);
+    let guides = [];
+    const byPath = p => guides.find(g => g.path === p);
+    const show = async (name, anchor) => {
+      body.replaceChildren(el('p', 'muted', 'Loading…'));
+      try {
+        const r = await fetch('?guide=' + encodeURIComponent(name), { credentials: 'same-origin' });
+        const j = await r.json().catch(() => ({ error: 'The server answered with something else than a guide (HTTP ' + r.status + ').' }));
+        if (!r.ok || j.error) throw new Error(j.error || 'HTTP ' + r.status);
+        guides = j.guides;
+        if (!sel.options.length) guides.forEach(g => sel.append(Object.assign(el('option', null, g.title), { value: g.name })));
+        sel.value = name;
+        gh.href = j.web + j.path;
+        const dir = j.path.includes('/') ? j.path.slice(0, j.path.lastIndexOf('/') + 1) : '';
+        const resolve = rel => { const parts = (dir + rel).split('/'), out = []; parts.forEach(p => { if (p === '..') out.pop(); else if (p !== '.') out.push(p); }); return out.join('/'); };
+        const ctx = { picture(href) {
+          if (/^https?:/.test(href)) return null;
+          const p = resolve(href.split('#')[0]);
+          return /^docs\/images\/[A-Za-z0-9_-]+\.(png|jpg|gif|webp)$/.test(p) ? '?guide=img&path=' + encodeURIComponent(p) : null;
+        }, link(a, href, img) {
+          if (/^https?:\/\//.test(href)) { a.href = href; a.target = '_blank'; a.rel = 'noopener'; return; }
+          if (href[0] === '#') { a.href = '#'; a.onclick = e => { e.preventDefault(); const t = body.querySelector('#g-' + CSS.escape(href.slice(1))); if (t) t.scrollIntoView({ behavior: 'smooth' }); }; return; }
+          const [p, hash] = href.split('#'), full = resolve(p), g = byPath(full);
+          if (g && !img) { a.href = '#'; a.onclick = e => { e.preventDefault(); show(g.name, hash); }; return; }
+          a.href = (img ? j.raw : j.web) + full + (hash ? '#' + hash : ''); a.target = '_blank'; a.rel = 'noopener';
+        } };
+        body.replaceChildren(docRender(j.text, ctx));
+        body.scrollTop = 0;
+        if (anchor) { const t = body.querySelector('#g-' + CSS.escape(anchor)); if (t) t.scrollIntoView(); }
+      } catch (e) { body.replaceChildren(el('p', 'del-err', e.message)); }
+    };
+    sel.onchange = () => show(sel.value);
+    show(start || 'readme');
+    x.focus();
+  }
+  $('#guideBtn').onclick = () => openGuides();
 
   function renderScanAsks(data) {
     const box = $('#scanAsks'); box.replaceChildren();
@@ -2357,6 +3418,9 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     lastData = data;
     renderMoments(data);
     renderAi(data);
+    renderPlatTest(data);
+    if (!$('#searchBox').firstChild) buildSearch();
+    else { const w = $('#searchIn'); if (w && w.options.length !== data.channels.length + 1 && document.activeElement !== w) buildSearch(); }
     renderNotices(data);
     renderScanAsks(data);
     const now = data.now;
@@ -2375,7 +3439,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
 
     const strip = $('#strip'); strip.replaceChildren();
     const live = data.channels.filter(c => c.recording).length;
-    strip.append(tile('Recording now', live + ' of ' + data.channels.length, live ? data.channels.filter(c => c.recording).map(c => c.name).join(', ') : 'all channels offline', live ? 'live' : ''));
+    strip.append(tile('Recording now', live + ' of ' + data.channels.length, live ? data.channels.filter(c => c.recording).map(c => (c.platform && c.platform.platform !== 'twitch' ? c.platform.label + ' ' + c.platform.name : c.name)).join(', ') : 'all channels offline', live ? 'live' : ''));
     if (freshAlerts) strip.append(tile('Alerts', freshAlerts + ' new', (data.alerts[0] || {}).subject ? data.alerts[0].subject.replace(/^\[Recorder\]\s*/, '') : '', 'warn'));
     const ya = data.youtube_accounts;
     strip.append(tile('YouTube', ya.length ? ya.map(a => a.name).join(', ') : 'No accounts',
@@ -2425,10 +3489,12 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
         streamerAction(c.name, { op: 'set', enabled: !c.enabled });
       });
       head.append(sw);
-      head.append(el('h2', null, c.name));
+      const plat = c.platform || { platform: 'twitch', label: 'Twitch', name: c.name };
+      if (plat.platform !== 'twitch') head.append(el('span', 'plat plat-' + plat.platform, plat.label));
+      head.append(el('h2', null, plat.name));
       head.append(!c.enabled ? (c.wrapping_up ? el('span', 'badge b-warn', 'Stopping…') : el('span', 'badge b-off', 'Off'))
         : c.recording ? el('span', 'badge b-live', 'Recording')
-        : c.not_found ? el('span', 'badge b-warn', 'Not found on Twitch')
+        : c.not_found ? el('span', 'badge b-warn', 'Not found on ' + plat.label)
         : c.stale ? el('span', 'badge b-warn', 'No sign of life')
         : el('span', 'badge b-idle', 'Waiting for stream'));
       if (c.enabled || c.recording) head.append(el('span', 'updated', (c.recording ? 'last activity ' : 'last checked ') + ago(c.heartbeat, now)));
@@ -2470,7 +3536,16 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       ps.title = 'Subtitles, translation and spoken-word moments, made on your PC. With "Ask me" a YouTube upload waits for your choice.';
       ps.onchange = () => streamerAction(c.name, { op: 'set', pc_scan: ps.value });
       pl.append(ps);
-      set.append(yl, tl, pl);
+      const sl = el('label', null, '');
+      const ss = el('select');
+      STORAGE_PRESETS.forEach(([v, t]) => { const o = el('option', null, t); o.value = v; ss.append(o); });
+      const cur = c.storage ? (c.storage.footage_days || 0) + '/' + (c.storage.keep_last || 0) : '0/0';
+      if (!STORAGE_PRESETS.some(([v]) => v === cur)) { const o = el('option', null, 'Video: ' + (c.storage.footage_days ? c.storage.footage_days + ' days' : '') + (c.storage.footage_days && c.storage.keep_last ? ', ' : '') + (c.storage.keep_last ? 'newest ' + c.storage.keep_last : '')); o.value = cur; ss.append(o); }
+      ss.value = cur;
+      ss.title = 'Old video is deleted by itself; chat, transcript and summary always stay (and stay searchable). Recordings you mark "Keep video" are left alone.';
+      ss.onchange = () => { const [d, n] = ss.value.split('/').map(Number); streamerAction(c.name, { op: 'set', storage: { footage_days: d, keep_last: n } }); };
+      sl.append(ss);
+      if (plat.platform === 'twitch') set.append(yl, tl, pl, sl); else set.append(yl, pl, sl);
       if (c.listed) {
         if (pendingRemove === c.name) {
           const w = el('span', 'rmconfirm', 'Remove ' + c.name + ' from the list?' + (c.recording_count ? ' Its recordings stay (delete them below).' : ''));
@@ -2492,6 +3567,11 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
         n.append(t, stat('Recorded', dur(c.seconds)), stat('Size', mb(c.bytes)), stat('Chat lines', String(c.chat)),
           stat('Gaps', String(c.gaps)), stat('Ads skipped', String(c.ads)), stat('Cron runs', c.runs + (c.kills ? ' (' + c.kills + ' killed)' : '')));
         if (c.viewer) n.append(stat('Watching as', c.viewer));
+        if (c.checkin && c.checkin.text) {
+          const ck = el('div', 'checkin');
+          ck.append(el('b', null, 'AI check-in ' + ago(c.checkin.at, now) + ': '), document.createTextNode(c.checkin.text));
+          n.append(ck);
+        }
         card.append(n);
       }
 
@@ -2520,6 +3600,10 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
           const scanWait = r.scan && (r.scan.state === 'ask' || SCAN_ACTIVE.includes(r.scan.state)) && !r.upload.started;
           a.append(el('div', 'rec-sub', 'YouTube (' + r.upload.account + '): ' + (r.upload.started || r.upload.error ? pct + '%' : scanWait ? 'waits for the PC scan' : 'queued, starts at the next cron run when nothing is recording') + (r.upload.error ? ' · ' + r.upload.error : '')));
         }
+        if (r.gaps) a.append(el('div', 'rec-sub', 'Gap repair: ' + (r.gaps.state === 'pending' || r.gaps.state === 'working'
+          ? r.gaps.holes + ' hole(s), ' + hms(r.gaps.missing) + ' missing (ad breaks, drops) - filling them from the Twitch VOD' + (r.gaps.note ? ' · ' + r.gaps.note : '') + '; the MP4 conversion waits for it'
+          : (r.gaps.note || r.gaps.state))));
+        if (r.text_only) a.append(el('div', 'rec-sub text-only', 'Text only: video deleted ' + (r.text_only.when || '').slice(0, 10) + (r.text_only.why && r.text_only.why.startsWith('storage rule') ? ' by the storage rule' : '') + ' · chat, transcript and summary kept'));
         if (r.scan) a.append(scanLine(c, r));
         if (r.ai && (r.ai.state !== 'done' || !r.ai.has_text)) a.append(aiLine(c, r));
         if (r.youtube) { const l = el('a', null, 'YouTube (' + r.youtube.privacy + ')'); l.href = r.youtube.url; l.target = '_blank'; l.rel = 'noopener noreferrer'; const d = el('div', 'rec-sub'); d.append(l); a.append(d); }
@@ -2532,6 +3616,13 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
           pl.target = '_blank'; pl.rel = 'noopener';
           pl.title = 'Watch with chat in a new tab';
           acts.append(pl);
+        }
+        if (r.status !== 'recording' && r.status !== 'interrupted') {
+          const tx = el('a', 'act', 'Text');
+          tx.href = '?ch=' + encodeURIComponent(c.name) + '&text=' + encodeURIComponent(r.folder);
+          tx.target = '_blank'; tx.rel = 'noopener';
+          tx.title = 'Read the summary, spoken words and chat, with chat activity and viewers' + (r.text_only ? ' (the video was deleted, the text is kept)' : '');
+          acts.append(tx);
         }
         const queuedYt = r.upload || (r.convert && r.convert.youtube);
         if (queuedYt) {
@@ -2569,6 +3660,12 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
             acts.append(sb);
           }
         }
+        if (c.storage && !r.text_only && r.status === 'done') {
+          const kb = el('button', 'act' + (r.keep_footage ? ' on' : ''), r.keep_footage ? 'Video kept' : 'Keep video');
+          kb.title = r.keep_footage ? 'The storage rule leaves this video alone - click to let it go like the others' : 'Keep this video, whatever the storage rule says';
+          kb.onclick = () => footageAction(c, r, { op: 'keep', keep: !r.keep_footage });
+          acts.append(kb);
+        }
         const del = el('button', 'act del', 'Delete');
         if (r.busy) { del.disabled = true; del.title = "Can't delete now: " + r.busy; }
         else del.onclick = () => { pendingDelete = key; deleteError = null; pendingYt = null; render(lastData); };
@@ -2594,8 +3691,17 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
         }
         if (pendingDelete === key) {
           const ctr = el('tr', 'confirm'); const td = el('td'); td.colSpan = 2;
-          td.append(el('span', null, 'Delete "' + (r.title || r.folder) + '" (' + mb(r.size) + ')? Video, chat and everything else in this folder will be gone for good. '));
-          const yes = el('button', 'act del sure', deleting ? 'Deleting…' : 'Yes, delete');
+          const hasVideo = !r.text_only && Object.keys(r.files).some(f => f.startsWith('video'));
+          td.append(el('span', null, hasVideo
+            ? 'Delete "' + (r.title || r.folder) + '"? "Video only" frees the space and keeps chat, transcript and summary (still searchable). "Everything" removes the whole folder for good. '
+            : 'Delete "' + (r.title || r.folder) + '" (' + mb(r.size) + ')? Chat, transcript, summary and everything else in this folder will be gone for good. '));
+          if (hasVideo) {
+            const vo = el('button', 'act del', deleting ? 'Deleting…' : 'Video only');
+            vo.disabled = deleting;
+            vo.onclick = () => footageAction(c, r, { op: 'delete' });
+            td.append(vo);
+          }
+          const yes = el('button', 'act del sure', deleting ? 'Deleting…' : hasVideo ? 'Everything' : 'Yes, delete');
           yes.disabled = deleting;
           yes.onclick = () => doDelete(c.name, r.folder);
           const no = el('button', 'act', 'Cancel');

@@ -27,6 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
+const RECORDER_VERSION = '2.0.0'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -55,6 +56,7 @@ foreach ([
     'MAX_RECORDING_HOURS'     => 0,
     'LOG_MAX_MB'              => 5,
     'MOMENTS_QUOTE_CHAT'      => true,
+    'GAP_REPAIR'              => true,
     'DEBUG'                   => false,
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
@@ -67,8 +69,8 @@ const CHAT_HOST     = 'irc-ws.chat.twitch.tv'; // Twitch chat over WebSocket, po
 
 if (TIMEZONE !== '') date_default_timezone_set(TIMEZONE);
 
-// Proof of life: written before anything else can fail.
-@file_put_contents(
+// Proof of life: written before anything else can fail (not by the automated tests).
+if (!defined('RECORDER_TESTING')) @file_put_contents(
     __DIR__ . '/last_run.txt',
     date('Y-m-d H:i:s') . ' | PHP ' . PHP_VERSION . ' | SAPI ' . PHP_SAPI
     . ' | args: ' . json_encode($argv ?? ($_SERVER['argv'] ?? null))
@@ -87,13 +89,21 @@ if (!function_exists('curl_init')) {
 
 const CHANNELS_FILE = __DIR__ . '/channels.json'; // the streamer list, edited from the dashboard
 const MOMENTS_FILE  = __DIR__ . '/moments.json';  // YouTube "moments" rules, edited from the dashboard
+require_once __DIR__ . '/platforms.php'; // Twitch, Kick, YouTube Live: streamer keys and live checks
+require_once __DIR__ . '/archive.php';   // text archive (delete footage, keep text) and storage rules
+require_once __DIR__ . '/streamdata.php'; // viewer counts, emotes, bookmarks, search
+require_once __DIR__ . '/gaps.php';       // fill holes (ad breaks, drops) from the Twitch VOD
 if (is_file(__DIR__ . '/moments.php')) require_once __DIR__ . '/moments.php';
 if (is_file(__DIR__ . '/scan.php')) require_once __DIR__ . '/scan.php';     // PC scan (subtitles, translation, spoken moments)
 if (is_file(__DIR__ . '/summary.php')) require_once __DIR__ . '/summary.php'; // AI summary of a stream
+if (is_file(__DIR__ . '/summary.php') && is_file(__DIR__ . '/ai.php')) require_once __DIR__ . '/ai.php'; // chapters, thumbnails, clips, ask, check-ins, digest
 const IO_SAMPLE_INTERVAL = 5; // seconds between IO measurements for the dashboard graph
 
 $argvList = $argv ?? ($_SERVER['argv'] ?? []);
 $arg1     = (string)($argvList[1] ?? '');
+
+// The automated tests (tests/) load this file for its functions only.
+if (defined('RECORDER_TESTING')) return;
 
 @set_time_limit(0);
 ignore_user_abort(true);
@@ -107,12 +117,19 @@ if ($arg1 === '--io-sampler') {
     io_sampler_main();
     exit(0);
 }
-$channel = strtolower(preg_replace('/[^a-zA-Z0-9_]/', '', $arg1));
-$GLOBALS['channel'] = $channel;
-if ($channel === '') {
+if ($arg1 === '--ai') {
+    if (function_exists('ai_worker')) ai_worker();
+    exit(0);
+}
+if ($arg1 === '') {
     run_manager();
     exit(0);
 }
+$P = platform_parse($arg1); // "name" = Twitch, "kick-name", "youtube-handle"
+if (!$P) exit("Not a streamer name: $arg1\n");
+$channel = $P['key'];
+$GLOBALS['channel']  = $channel;
+$GLOBALS['platform'] = $P;
 $chanDir = RECORDINGS_DIR . '/' . $channel;
 @mkdir($chanDir, 0755, true);
 $GLOBALS['logFile']   = $chanDir . '/recorder.log';
@@ -171,7 +188,7 @@ if (!flock($lock, LOCK_EX | LOCK_NB)) {
         exit(0); // offline / API error: the running one will notice and stop by itself
     }
     $playlistUrl = get_media_playlist_url($channel, $qualityName);
-    if (!$playlistUrl) {
+    if (!$playlistUrl && $P['platform'] !== 'youtube') {   // YouTube without video still takes over the chat
         exit(0);
     }
     if (RECORD_CHAT) {
@@ -227,21 +244,31 @@ if (!empty($state['run_active'])) {
 if (!$isSuccessor) {
     $info = get_stream_info($channel);
     if ($info === false) {
-        logmsg('Twitch API error while checking live status');
+        logmsg($P['label'] . ' API error while checking live status' . (!empty($GLOBALS['platformError']) ? ' (' . $GLOBALS['platformError'] . ')' : ''));
+        // Kick / YouTube refusing this server for 15 minutes in a row: say so once (they block some web servers).
+        if ($P['platform'] !== 'twitch') {
+            $state['platform_errors'] = ($state['platform_errors'] ?? 0) + 1;
+            if ($state['platform_errors'] === 15) {
+                alert("{$P['label']} refuses this server ({$P['name']})",
+                    "For 15 minutes the live check of '{$P['name']}' on {$P['label']} failed: " . ($GLOBALS['platformError'] ?? 'no answer') . ".\n\n"
+                    . "{$P['label']} sometimes refuses web servers. Open Setup check on the dashboard and click 'Test Kick / YouTube access' to see why and what you can do.\n", 'warning');
+            }
+            save_state($state);
+        }
         if ($prevKilledMsg) { logmsg($prevKilledMsg); $state['run_active'] = false; save_state($state); }
         exit(0);
     }
     if (!$info['exists']) {
         logmsg("Channel '$channel' does not exist");
         if (empty($state['not_found'])) {
-            alert("Streamer '$channel' does not exist on Twitch",
-                "The streamer list has '$channel', but Twitch has no channel with that name. Check the spelling on the dashboard (remove it and add the right name).\n");
+            alert("Streamer '{$P['name']}' does not exist on {$P['label']}",
+                "The streamer list has '{$P['name']}', but {$P['label']} has no channel with that name. Check the spelling on the dashboard (remove it and add the right name).\n");
             $state['not_found'] = true;
             save_state($state);
         }
         exit(0);
     }
-    if (!empty($state['not_found'])) { unset($state['not_found']); save_state($state); }
+    if (!empty($state['not_found']) || !empty($state['platform_errors'])) { unset($state['not_found'], $state['platform_errors']); save_state($state); }
 }
 $stream = $info['stream'];
 
@@ -251,7 +278,12 @@ if (DEBUG && !$isSuccessor) {
 
 if (!$stream) {
     if ($prevKilledMsg) { logmsg($prevKilledMsg); $state['kills'] = ($state['kills'] ?? 0) + 1; $prevKilledMsg = null; }
-    if (!empty($state['stream_id'])) {
+    // Kick and YouTube sometimes report a live stream as offline for a moment: wait for 3 offline checks
+    // (about 3 minutes) before ending the recording, so a hiccup doesn't split it into _part folders.
+    $grace = !empty($state['stream_id']) && $P['platform'] !== 'twitch' && ($state['offline_checks'] ?? 0) < 2;
+    if ($grace) {
+        $state['offline_checks'] = ($state['offline_checks'] ?? 0) + 1;
+    } elseif (!empty($state['stream_id'])) {
         finalize($state, $info['display'], $chanDir);
         $state = [];
     }
@@ -282,6 +314,7 @@ if (!$stream) {
     }
 }
 
+unset($state['offline_checks']);
 if (($state['stream_id'] ?? null) !== $stream['id']) {
     if (!empty($state['stream_id'])) {
         finalize($state, $info['display'], $chanDir);
@@ -292,6 +325,7 @@ if (($state['stream_id'] ?? null) !== $stream['id']) {
     $dirName .= $n > 2 ? '_part' . ($n - 1) : '';
     $state = [
         'stream_id'        => $stream['id'],
+        'recording_since'  => time(),
         'display'          => $info['display'],
         'dir'              => $dirName,
         'title'            => $stream['title'] ?? '',
@@ -309,6 +343,7 @@ if (($state['stream_id'] ?? null) !== $stream['id']) {
         'kills'            => 0,
         'longest_run'      => 0,
         'recent_chat_ids'  => [],
+        'user_id'          => $info['user_id'] ?? '',
     ];
     logmsg(sprintf(
         'LIVE: %s - "%s" (%s). Host info: PHP %s, SAPI %s, max_execution_time=%s, memory_limit=%s, MIN/MAX_RUNTIME=%d/%d',
@@ -358,12 +393,18 @@ save_state($state);
 if (!$playlistUrl) {
     $playlistUrl = get_media_playlist_url($channel, $qualityName);
 }
-if (!$playlistUrl) {
+$chatOnly = false;
+if (!$playlistUrl && $P['platform'] === 'youtube') {
+    // Live, but no video for this server: keep the chat, and look for the video again now and then.
+    $chatOnly = true;
+    $lastVideoTry = time();
+} elseif (!$playlistUrl) {
     logmsg('Could not get the stream playlist (stream may be starting/ending, or Twitch changed something)');
     $state['run_active'] = false;
     save_state($state);
     exit(0);
 }
+if (empty($state['quality']) && $qualityName !== '') $state['quality'] = $qualityName; // gap repair takes the same quality from the VOD
 if ($state['runs'] === 1) {
     logmsg("Recording quality: $qualityName");
     logmsg($GLOBALS['adStatus'] ?? 'Viewer: unknown');
@@ -379,8 +420,11 @@ if (file_exists("$recDir/video.ts") && !glob("$recDir/parts/*.ts")) {
 $state['part'] = $state['part'] ?? count(glob("$recDir/parts/*.ts") ?: []);
 $video   = null;
 $newPart = ($state['session'] ?? null) !== $playlistUrl; // different session = possibly different timestamps
+$segFails = !empty($state['video_refused']) ? 12 : 0;   // already refused this stream: only probe now and then
+$lastProbe = 0;
 $chatFile = RECORD_CHAT ? fopen($recDir . '/chat.txt', 'ab') : null;
-if (RECORD_CHAT && !$chat) {
+$chatSupported = true; // Twitch (IRC), Kick (Pusher), YouTube (polled)
+if (RECORD_CHAT && !$chat && $chatSupported) {
     $chat = chat_connect($channel);
 }
 $lastChatTry = time();
@@ -389,6 +433,7 @@ if ($chatBuffer) {
     $chatBuffer = [];
 }
 
+$viewersNow = $stream['viewers'] ?? null; // from this run's live check
 $nextPoll   = 0.0;
 $fails      = 0;
 $firstFetch = true;
@@ -414,7 +459,17 @@ while (true) {
         if ($elapsed >= MAX_RUNTIME) { $exitReason = 'MAX_RUNTIME reached, no successor'; break; }
     }
 
-    if (microtime(true) >= $nextPoll) {
+    if ($chatOnly && microtime(true) >= $nextPoll) {
+        $nextPoll = microtime(true) + POLL_INTERVAL;
+        $state['heartbeat'] = time();
+        save_state($state);
+    }
+    if ($chatOnly && time() - $lastVideoTry >= 60) {
+        $lastVideoTry = time();
+        $u = get_media_playlist_url($channel, $qualityName, true);
+        if ($u) { $playlistUrl = $u; $chatOnly = false; $newPart = true; logmsg('YouTube video found - recording video again'); }
+    }
+    if (!$chatOnly && microtime(true) >= $nextPoll) {
         $nextPoll = microtime(true) + POLL_INTERVAL;
         $code = 0;
         $pl = http_get($playlistUrl, 8, $code);
@@ -496,13 +551,45 @@ while (true) {
                     $newPart = true;
                     continue;
                 }
+                if ($segFails >= 12 && time() - $lastProbe < 30) { $state['missing_segments']++; $newPart = true; continue; }
+                $lastProbe = time();
                 $c2 = 0;
-                $data = http_get($s['url'], 15, $c2);
+                $data = http_get(hls_abs($s['url'], $playlistUrl), 15, $c2);
                 if ($data === null || $c2 !== 200) {
                     $state['missing_segments']++;
-                    logmsg("Segment {$s['seq']} download failed (HTTP $c2)");
+                    $segFails++;
+                    // A long row of refusals is one problem, not hundreds: log the first few, then a summary now and then.
+                    if ($segFails <= 3) logmsg("Segment {$s['seq']} download failed (HTTP $c2)");
+                    elseif ($segFails % 100 === 0) logmsg("Still no video: $segFails segments in a row failed (HTTP $c2)");
+                    if ($segFails === 4) {
+                        logmsg($P['platform'] === 'youtube'
+                            ? 'YouTube refuses the video pieces to this server (HTTP ' . $c2 . '). Trying another way to get the video...'
+                            : "Several video pieces in a row failed (HTTP $c2) - asking for a fresh playlist");
+                        $GLOBALS['hlsSourceSkip'] = ($GLOBALS['hlsSourceSkip'] ?? 0) + 1;
+                        $u = get_media_playlist_url($channel, $qualityName, true);
+                        if ($u) { $playlistUrl = $u; $GLOBALS['hlsInit'] = null; }
+                    }
+                    if ($segFails === 12 && $P['platform'] === 'youtube' && empty($state['video_refused'])) {
+                        $state['video_refused'] = true;
+                        $msg = "YouTube gives this server the stream's playlist but refuses the video itself (HTTP $c2). "
+                            . "YouTube increasingly only hands video to its own apps and browsers. Chat is still recorded.\n\n"
+                            . (function_exists('find_ytdlp') && find_ytdlp() ? "yt-dlp is there but its address was refused too; updating yt-dlp (and deno) in bin/ may help. "
+                                : "Putting yt-dlp and deno in bin/ next to record.php usually solves this: they solve YouTube's player challenge (docs/platforms.md). ")
+                            . "'Test Kick / YouTube access' in Setup check shows whether the video comes through.";
+                        logmsg('YouTube video refused - recording chat only for now');
+                        alert("YouTube refuses the video ({$P['name']})", $msg . "\n", 'warning');
+                    }
                     $newPart = true;
                     continue;
+                }
+                if ($segFails >= 4) logmsg("Video pieces arrive again after $segFails failures");
+                $segFails = 0;
+                // fMP4 playlists: every new part starts with the init segment.
+                $initData = null;
+                if (!empty($GLOBALS['hlsInit']) && ($newPart || !$video)) {
+                    $ci = 0;
+                    $initData = http_get(hls_abs($GLOBALS['hlsInit'], $playlistUrl), 15, $ci);
+                    if ($initData === null || $ci !== 200) { logmsg("Init segment download failed (HTTP $ci)"); $initData = null; }
                 }
                 if (empty($state['video_start'])) {
                     // Wall-clock time of video position 0 (also works when added mid-stream).
@@ -517,6 +604,7 @@ while (true) {
                     if ($video) fclose($video);
                     $state['part']++;
                     $video = fopen(sprintf('%s/parts/%03d.ts', $recDir, $state['part']), 'ab');
+                    if ($initData !== null) fwrite($video, $initData);
                     $state['session'] = $playlistUrl;
                     // Where this part starts: video position (s) <-> wall-clock time, so chat stays in sync
                     // even though ad breaks and gaps are not in the video.
@@ -538,6 +626,18 @@ while (true) {
             }
         }
 
+        // Viewer count once a minute (the run's own live check gives the first one).
+        if (empty($state['capped']) && time() - (int)($state['viewers_at'] ?? 0) >= 60) {
+            $state['viewers_at'] = time();
+            $vi = $viewersNow ?? null;
+            $viewersNow = null;
+            if ($vi === null) {
+                $chk = get_stream_info($channel);
+                $vi = is_array($chk) && !empty($chk['stream']) ? ($chk['stream']['viewers'] ?? null) : null;
+            }
+            if ($vi !== null && !empty($state['video_start'])) viewers_append($recDir, (float)$state['seconds'], (int)$vi);
+        }
+
         $state['heartbeat'] = time();
         save_state($state);
     }
@@ -550,7 +650,7 @@ while (true) {
             $state['chat_lines'] += write_chat($chatFile, $new, $state);
         }
     } else {
-        if (RECORD_CHAT && time() - $lastChatTry >= 30) {
+        if (RECORD_CHAT && $chatSupported && time() - $lastChatTry >= 30) {
             $lastChatTry = time();
             $chat = chat_connect($channel);
         }
@@ -564,10 +664,11 @@ if ($chat) {
     $new = [];
     chat_collect($chat, $new, 0.05);
     if ($new) $state['chat_lines'] += write_chat($chatFile, $new, $state);
-    @fclose($chat['sock']);
+    if (isset($chat['sock']) && is_resource($chat['sock'])) @fclose($chat['sock']);   // YouTube chat is polled: no socket
 }
 if ($video) fclose($video);
 if ($chatFile) fclose($chatFile);
+if (!empty($GLOBALS['emotesSeen'])) emotes_merge($recDir, $GLOBALS['emotesSeen']);
 
 $runTime = (int)round(microtime(true) - $runStart);
 $state['longest_run'] = max($state['longest_run'], $runTime);
@@ -653,31 +754,89 @@ function save_state(array $state): void
     rename($f . '.tmp', $f);
 }
 
+/**
+ * The server only fetches from the public internet: an address on this server or the local network (127.x,
+ * 10.x, 192.168.x, 169.254.x, ...) is refused, also after a redirect, so an odd answer from a platform can't
+ * make it reach your own admin pages. Returns a CURLOPT_RESOLVE entry that pins the checked address, or null.
+ * SR_TEST_BASE / SR_ALLOW_LOCAL (automated tests only) send requests to a local test server instead.
+ */
+function net_check(string &$url, ?string &$why = null): ?array
+{
+    $test = (string)getenv('SR_TEST_BASE');
+    $p = parse_url($url);
+    $host = strtolower((string)($p['host'] ?? ''));
+    if ($test !== '' && !in_array($host, ['localhost', '127.0.0.1'], true) && preg_match('#^https://[^/]+#', $url)) {
+        $url = rtrim($test, '/') . '/' . substr($url, 8); // https://host/path -> test server/host/path
+        $p = parse_url($url);
+        $host = strtolower((string)($p['host'] ?? ''));
+    }
+    if (($p['scheme'] ?? '') !== 'https' || $host === '' || isset($p['user'])) { $why = 'not an https address'; return null; }
+    if ($test !== '' || getenv('SR_ALLOW_LOCAL')) return [];
+    static $cache = [];
+    $port = (int)($p['port'] ?? 443);
+    $host = trim($host, '[]');
+    if (!isset($cache[$host])) {
+        $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (@gethostbynamel($host) ?: []);
+        $cache[$host] = $ips;
+    }
+    $ips = $cache[$host];
+    if (!$ips) { $why = "could not look up $host"; return null; }
+    foreach ($ips as $ip) {
+        $public = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false
+            && !(ip2long($ip) !== false && (ip2long($ip) & 0xFFC00000) === (ip2long('100.64.0.0') & 0xFFC00000)); // carrier-grade NAT
+        if (!$public) { $why = "$host points to a local address"; return null; }
+    }
+    return filter_var($host, FILTER_VALIDATE_IP) ? [] : ["$host:$port:" . $ips[0]];
+}
+
 function http_request(string $url, ?string $post, array $headers, int $timeout, int &$code = 0): ?string
 {
-    $ch = curl_init($url);
-    // Only https, and a request that carries a token never follows a redirect (to another site).
+    // Only https, a request that carries a token never follows a redirect (to another site), and every
+    // address (also each redirect) must be on the public internet. At most 128 MB per answer.
     $hasToken = (bool)preg_grep('/^Authorization:/i', $headers);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_FOLLOWLOCATION => !$hasToken,
-        CURLOPT_MAXREDIRS      => 3,
-        CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,
-        CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
-        CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_TIMEOUT        => $timeout,
-        CURLOPT_USERAGENT      => USER_AGENT,
-        CURLOPT_HTTPHEADER     => $headers,
-        CURLOPT_ENCODING       => '',
-    ]);
-    if ($post !== null) {
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
+    for ($hop = 0; $hop <= 3; $hop++) {
+        $why = null;
+        $pin = net_check($url, $why);
+        if ($pin === null) { $code = 0; if (empty($GLOBALS['netRefusedLogged'][$why])) { $GLOBALS['netRefusedLogged'][$why] = 1; if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg("Request refused: $why"); } return null; }
+        $ch = curl_init($url);
+        $body = '';
+        $tooBig = false;
+        $loc = null;
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => false,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => $timeout,
+            CURLOPT_USERAGENT      => USER_AGENT,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_ENCODING       => '',
+            CURLOPT_RESOLVE        => $pin,
+            CURLOPT_WRITEFUNCTION  => function ($ch, $d) use (&$body, &$tooBig) {
+                if (strlen($body) + strlen($d) > 128 * 1048576) { $tooBig = true; return 0; }
+                $body .= $d;
+                return strlen($d);
+            },
+            CURLOPT_HEADERFUNCTION => function ($ch, $h) use (&$loc) {
+                if (stripos($h, 'location:') === 0) $loc = trim(substr($h, 9));
+                return strlen($h);
+            },
+        ]);
+        if ($post !== null) {
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
+        }
+        $ok = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($tooBig) { $code = 0; return null; }
+        if (in_array($code, [301, 302, 303, 307, 308], true) && $loc !== null && $post === null && !$hasToken) {
+            $url = preg_match('#^https?://#i', $loc) ? $loc : (preg_replace('#^(https://[^/]+).*$#', '$1', $url) . '/' . ltrim($loc, '/'));
+            continue;
+        }
+        return $ok === false ? null : $body;
     }
-    $body = curl_exec($ch);
-    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    return $body === false ? null : $body;
+    return null;
 }
 
 function http_get(string $url, int $timeout, int &$code = 0): ?string
@@ -692,7 +851,7 @@ function gql(string $query, array $vars = [], bool $auth = false, int &$code = 0
         $headers[] = 'Authorization: OAuth ' . oauth_token();
     }
     $body = http_request(
-        'https://gql.twitch.tv/gql',
+        twitch_url('https://gql.twitch.tv/gql'),
         json_encode(['query' => $query, 'variables' => (object)$vars]),
         $headers,
         10,
@@ -703,11 +862,13 @@ function gql(string $query, array $vars = [], bool $auth = false, int &$code = 0
     return $j['data'] ?? null;
 }
 
-/** @return array|false  false on API error */
+/** @return array|false  false on API error. Kick and YouTube: platforms.php, same shape. */
 function get_stream_info(string $login)
 {
+    $P = platform_parse($login);
+    if ($P && $P['platform'] !== 'twitch') return platform_stream_info($P);
     $d = gql(
-        'query($login: String!) { user(login: $login) { displayName stream { id title createdAt game { name } } } }',
+        'query($login: String!) { user(login: $login) { id displayName stream { id title createdAt viewersCount game { name } } } }',
         ['login' => $login]
     );
     if ($d === null) return false;
@@ -720,7 +881,9 @@ function get_stream_info(string $login)
         $stream['id'] = preg_replace('/\D/', '', (string)($stream['id'] ?? '')) ?: '0';
     }
     $display = clean_text((string)$d['user']['displayName']);
-    return ['exists' => true, 'display' => preg_match('/^[\p{L}\p{N}_ ]{1,40}$/u', $display) ? $display : $login, 'stream' => $stream];
+    if (is_array($stream)) $stream['viewers'] = isset($stream['viewersCount']) ? (int)$stream['viewersCount'] : null;
+    return ['exists' => true, 'display' => preg_match('/^[\p{L}\p{N}_ ]{1,40}$/u', $display) ? $display : $login, 'stream' => $stream,
+        'user_id' => preg_replace('/\D/', '', (string)($d['user']['id'] ?? ''))];
 }
 
 /**
@@ -744,6 +907,7 @@ function twitch_auth_env(): string
 /** Could this channel's playback use the login token at all? */
 function use_twitch_auth(): bool
 {
+    if (($GLOBALS['platform']['platform'] ?? 'twitch') !== 'twitch') return false; // the Twitch login is for Twitch only
     return twitch_auth_mode() !== 'off' && oauth_token() !== '';
 }
 
@@ -839,6 +1003,11 @@ function want_twitch_auth(): bool
  */
 function get_media_playlist_url(string $login, string &$chosen = '', bool $fresh = false): ?string
 {
+    $P = platform_parse($login);
+    if ($P && $P['platform'] !== 'twitch') {
+        $GLOBALS['adStatus'] = 'Viewer: anonymous (' . $P['label'] . ')';
+        return platform_playlist($P, $chosen, $fresh);
+    }
     $cacheFile = dirname($GLOBALS['stateFile']) . '/.playlist.json';
     if (!$fresh) {
         $c = json_decode((string)@file_get_contents($cacheFile), true) ?: [];
@@ -900,7 +1069,7 @@ function get_media_playlist_url(string $login, string &$chosen = '', bool $fresh
         'p'                          => random_int(100000, 999999),
     ]);
     $code = 0;
-    $master = http_get("https://usher.ttvnw.net/api/channel/hls/$login.m3u8?$q", 10, $code);
+    $master = http_get(twitch_url("https://usher.ttvnw.net/api/channel/hls/$login.m3u8?$q"), 10, $code);
     if ($master === null || $code !== 200) return null;
     $url = pick_variant($master, $chosen);
     if ($url) {
@@ -928,8 +1097,10 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
             preg_match('/BANDWIDTH=(\d+)/', $l, $b);
             preg_match('/VIDEO="([^"]+)"/', $l, $v);
             $group = $v[1] ?? '';
+            // Kick and YouTube may give only a resolution: name those "720p" and so on.
+            $res = preg_match('/RESOLUTION=\d+x(\d+)/', $l, $r) ? $r[1] . 'p' : '';
             $variants[] = [
-                'name'  => $names[$group] ?? $group,
+                'name'  => $names[$group] ?? ($group !== '' ? $group : $res),
                 'group' => $group,
                 'bw'    => (int)($b[1] ?? 0),
                 'url'   => trim($lines[$i + 1] ?? ''),
@@ -951,6 +1122,15 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
     usort($video, fn($a, $b) => $b['bw'] <=> $a['bw']);
     $chosen = $video[0]['name'] . (QUALITY !== 'best' ? ' (wanted ' . QUALITY . ', not offered)' : '');
     return $video[0]['url'];
+}
+
+/** A segment address from a playlist, made absolute against the playlist's own address. */
+function hls_abs(string $u, string $base): string
+{
+    if (preg_match('#^https?://#', $u)) return $u;
+    $b = strtok($base, '?');
+    if ($u !== '' && $u[0] === '/') return preg_replace('#^(https?://[^/]+).*$#', '$1', $b) . $u;
+    return substr($b, 0, (int)strrpos($b, '/') + 1) . $u;
 }
 
 function parse_media_playlist(string $m3u8): array
@@ -978,6 +1158,9 @@ function parse_media_playlist(string $m3u8): array
             $title = $parts[1] ?? '';
         } elseif ($l === '#EXT-X-ENDLIST') {
             $ended = true;
+        } elseif (strpos($l, '#EXT-X-MAP:') === 0 && preg_match('/URI="([^"]+)"/', $l, $mm)) {
+            // Fragmented MP4 (CMAF) segments: each part file must start with this init segment.
+            $GLOBALS['hlsInit'] = $mm[1];
         } elseif ($l[0] !== '#') {
             // Real stream segments are titled "live"; injected ads carry another title.
             $isAd = $title !== '' && stripos($title, 'live') === false;
@@ -995,18 +1178,34 @@ function parse_media_playlist(string $m3u8): array
 
 function chat_connect(string $channel): ?array
 {
+    // Kick: Pusher WebSocket; YouTube: polled (platforms.php).
+    $P = platform_parse($channel);
+    if ($P && $P['platform'] === 'kick') return kick_chat_connect((int)($GLOBALS['platformChat'] ?? 0));
+    if ($P && $P['platform'] === 'youtube') return youtube_chat_connect((string)($GLOBALS['platformVideo'] ?? ''));
+    $chat = ws_open(CHAT_HOST, '/', 'https://www.twitch.tv');
+    if (!$chat) return null;
+    $nick = 'justinfan' . random_int(10000, 99999);
+    foreach (['CAP REQ :twitch.tv/tags twitch.tv/commands', 'PASS SCHMOOPIIE', "NICK $nick", "JOIN #$channel"] as $cmd) {
+        ws_send($chat, $cmd);
+    }
+    return $chat;
+}
+
+/** Opens a WebSocket (TLS, port 443). Returns ['sock', 'raw', 'proto' => 'irc'] or null. */
+function ws_open(string $host, string $path, string $origin): ?array
+{
     $errno = 0;
     $errstr = '';
-    $ctx = stream_context_create(['ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'SNI_enabled' => true, 'peer_name' => CHAT_HOST]]);
-    $s = @stream_socket_client('ssl://' . CHAT_HOST . ':443', $errno, $errstr, 5, STREAM_CLIENT_CONNECT, $ctx);
+    $ctx = stream_context_create(['ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'SNI_enabled' => true, 'peer_name' => $host]]);
+    $s = @stream_socket_client('ssl://' . $host . ':443', $errno, $errstr, 5, STREAM_CLIENT_CONNECT, $ctx);
     if (!$s) {
         logmsg("Chat connect failed: $errstr ($errno)");
         return null;
     }
     stream_set_timeout($s, 5);
     $key = base64_encode(random_bytes(16));
-    fwrite($s, "GET / HTTP/1.1\r\nHost: " . CHAT_HOST . "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-        . "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nOrigin: https://www.twitch.tv\r\n\r\n");
+    fwrite($s, "GET $path HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        . "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nOrigin: $origin\r\nUser-Agent: " . USER_AGENT . "\r\n\r\n");
 
     $resp = '';
     $deadline = microtime(true) + 5;
@@ -1020,13 +1219,8 @@ function chat_connect(string $channel): ?array
         fclose($s);
         return null;
     }
-    $chat = ['sock' => $s, 'raw' => (string)substr($resp, strpos($resp, "\r\n\r\n") + 4)];
+    $chat = ['sock' => $s, 'raw' => (string)substr($resp, strpos($resp, "\r\n\r\n") + 4), 'proto' => 'irc'];
     stream_set_blocking($s, false);
-
-    $nick = 'justinfan' . random_int(10000, 99999);
-    foreach (['CAP REQ :twitch.tv/tags twitch.tv/commands', 'PASS SCHMOOPIIE', "NICK $nick", "JOIN #$channel"] as $cmd) {
-        ws_send($chat, $cmd);
-    }
     return $chat;
 }
 
@@ -1057,6 +1251,7 @@ function ws_send(array $chat, string $text, int $opcode = 0x1): void
 /** Waits up to $timeout s for chat, appends parsed messages to $out. Sets $chat = null on disconnect. */
 function chat_collect(?array &$chat, array &$out, float $timeout): void
 {
+    if (($chat['proto'] ?? '') === 'ytpoll') { youtube_chat_collect($chat, $out, $timeout); return; }
     $r = [$chat['sock']];
     $w = $e = null;
     $sec = (int)$timeout;
@@ -1097,11 +1292,17 @@ function chat_collect(?array &$chat, array &$out, float $timeout): void
 
         if ($op === 0x9) {            // ping
             ws_send($chat, $payload, 0xA);
-        } elseif ($op === 0x8) {      // close
-            logmsg('Chat closed by Twitch (will retry)');
+        } elseif ($op === 0x8) {      // close: 2 bytes code + reason
+            $why = strlen($payload) >= 2 ? ' - code ' . unpack('n', substr($payload, 0, 2))[1] . (strlen($payload) > 2 ? ': ' . clean_text(substr($payload, 2, 120)) : '') : '';
+            logmsg('Chat closed by the server' . $why . ' (will retry)');
             @fclose($chat['sock']);
             $chat = null;
             return;
+        } elseif (($op === 0x1 || $op === 0x0) && ($chat['proto'] ?? 'irc') === 'pusher') {
+            kick_chat_frame($chat, $payload, $out);
+            if (!empty($chat['dead'])) { @fclose($chat['sock']); $chat = null; return; }
+        } elseif (($op === 0x1 || $op === 0x0) && ($chat['proto'] ?? 'irc') === 'centrifugo') {
+            kick_centrifugo_frame($chat, $payload, $out);
         } elseif ($op === 0x1 || $op === 0x0) {
             foreach (explode("\r\n", $payload) as $line) {
                 if ($line === '') continue;
@@ -1125,6 +1326,7 @@ function write_chat($file, array $msgs, array &$state): int
         if (isset($seen[$m['id']])) continue;
         $seen[$m['id']] = true;
         $state['recent_chat_ids'][] = $m['id'];
+        if (!empty($m['emotes'])) $GLOBALS['emotesSeen'] = ($GLOBALS['emotesSeen'] ?? []) + $m['emotes'];
         fwrite($file, '[' . date('Y-m-d H:i:s', (int)$m['ts']) . '] ' . $m['text'] . "\n");
         $n++;
     }
@@ -1154,7 +1356,9 @@ function format_chat_line(string $raw): ?array
 
     switch ($m[2]) {
         case 'PRIVMSG':
-            $text = preg_match('/^\x01ACTION (.*)\x01$/', (string)$msg, $a) ? "* $name {$a[1]}" : "$name: $msg";
+            $isAct = preg_match('/^\x01ACTION (.*)\x01$/', (string)$msg, $a);
+            $text = $isAct ? "* $name {$a[1]}" : "$name: $msg";
+            $emotes = twitch_message_emotes((string)($tags['emotes'] ?? ''), $isAct ? $a[1] : (string)$msg);
             break;
         case 'USERNOTICE': // subs, gift subs, raids
             $sys = str_replace(['\s', '\:', '\\\\'], [' ', ';', '\\'], $tags['system-msg'] ?? '');
@@ -1173,7 +1377,7 @@ function format_chat_line(string $raw): ?array
             return null;
     }
     $ts = isset($tags['tmi-sent-ts']) ? ((int)$tags['tmi-sent-ts']) / 1000 : time();
-    return ['id' => $tags['id'] ?? md5($raw), 'ts' => $ts, 'text' => clean_text($text)];
+    return ['id' => $tags['id'] ?? md5($raw), 'ts' => $ts, 'text' => clean_text($text), 'emotes' => $emotes ?? []];
 }
 
 // ---------------------------------------------------------------- token storage (encrypted)
@@ -1281,7 +1485,8 @@ function check_token_health(): void
     $statusFile = "$dir/token_status.json";
     $st = file_exists($statusFile) ? (json_decode((string)file_get_contents($statusFile), true) ?: []) : [];
     $needName = ($st['status'] ?? '') === 'valid' && empty($st['login']) && time() - ($st['checked'] ?? 0) >= 600; // the player needs your Twitch name: get it soon
-    if (!$needName && time() - ($st['checked'] ?? 0) < TOKEN_CHECK_INTERVAL - 5) return;
+    $newToken = file_exists("$dir/token_setup.txt");   // a new token is taken in right away, not at the next hourly check
+    if (!$newToken && !$needName && time() - ($st['checked'] ?? 0) < TOKEN_CHECK_INTERVAL - 5) return;
 
     $lk = fopen("$dir/.check.lock", 'c');
     if (!$lk || !flock($lk, LOCK_EX | LOCK_NB)) return; // another channel's run is checking
@@ -1562,6 +1767,7 @@ function process_conversions(): void
             }
             foreach ($q as $dir => $j) {
                 if (($j['not_before'] ?? 0) > time()) continue; // waiting for disk space
+                if (function_exists('gaps_hold') && gaps_hold($dir)) continue; // holes are being filled from the VOD first
                 $job = [$dir, $j];
                 return;
             }
@@ -1832,6 +2038,24 @@ function finish_conversion(string $dir, int $attempt, float $expected, int $star
     }
     logmsg(sprintf('MP4 conversion FAILED (exit %d, attempt %d of %d): %s | %s', $rc, $attempt, CONVERT_ATTEMPTS,
         $diag, implode(' | ', $lastLines) ?: 'no error output'));
+    // ffmpeg couldn't even open the input: one part file is probably unreadable. Test each part and set the
+    // unreadable ones aside (renamed, never deleted), so the next attempt converts the rest.
+    if ($ff && count($sources) > 0 && preg_grep('/Invalid data found|Error opening input/i', $lastLines)) {
+        $bad = [];
+        foreach ($sources as $f) {
+            $o = [];
+            $r = 1;
+            @exec(escapeshellarg($ff) . ' -v error -t 2 -i ' . escapeshellarg($f) . ' -map 0:v? -map 0:a? -c copy -f null - 2>&1', $o, $r);
+            if ($r !== 0 || filesize($f) === 0) $bad[$f] = trim((string)($o[0] ?? "exit $r"));
+        }
+        if ($bad && count($bad) < count($sources)) {
+            foreach (array_keys($bad) as $f) @rename($f, "$f.unreadable");
+            logmsg('Set aside ' . count($bad) . ' unreadable part(s) for the next attempt: '
+                . implode(', ', array_map(function ($f, $why) { return basename($f) . ' (' . clean_text(mb_substr($why, 0, 80)) . ')'; }, array_keys($bad), $bad)));
+        } elseif ($bad) {
+            logmsg('None of the ' . count($sources) . ' part(s) can be read by ffmpeg: ' . clean_text(mb_substr(reset($bad), 0, 120)));
+        }
+    }
     return 'error';
 }
 
@@ -1953,6 +2177,8 @@ function youtube_access_token(string $acct, ?string &$err = null, bool $force = 
 function http_full(string $method, string $url, array $headers, ?string $body = null, int $timeout = 120): array
 {
     $resp = [];
+    $pin = net_check($url);
+    if ($pin === null) return [0, [], ''];
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST  => $method,
@@ -1962,6 +2188,7 @@ function http_full(string $method, string $url, array $headers, ?string $body = 
         CURLOPT_CONNECTTIMEOUT => 10,
         CURLOPT_TIMEOUT        => $timeout,
         CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_RESOLVE        => $pin,
         CURLOPT_HEADERFUNCTION => function ($ch, $h) use (&$resp) {
             $p = strpos($h, ':');
             if ($p !== false) $resp[strtolower(trim(substr($h, 0, $p)))] = trim(substr($h, $p + 1));
@@ -2006,13 +2233,22 @@ function process_uploads(): void
         queue_update(function (array &$q) use (&$job) {
             foreach ($q as $dir => $j) {
                 if (($j['not_before'] ?? 0) > time()) continue;
-                if (function_exists('scan_holds_upload') && scan_holds_upload($dir)) continue; // waits for the PC scan
+                $rec = $j['rec'] ?? $dir; // a clip's upload: its recording
+                if (function_exists('scan_holds_upload') && scan_holds_upload($rec)) continue; // waits for the PC scan
+                // Waits for the AI summary (at most 2 hours), so the video gets its chapters and thumbnail.
+                if (empty($j['clip']) && empty($j['session']) && function_exists('ai_holds_upload')) {
+                    $q[$dir]['summary_wait'] = $q[$dir]['summary_wait'] ?? time();
+                    if (ai_holds_upload($rec, (int)$q[$dir]['summary_wait'])) {
+                        if (empty($q[$dir]['summary_wait_noted'])) { $q[$dir]['summary_wait_noted'] = true; @file_put_contents(dirname($rec) . '/recorder.log', '[' . date('Y-m-d H:i:s') . '] YouTube upload waits for the AI summary (chapters and thumbnail), at most 2 hours' . "\n", FILE_APPEND); }
+                        continue;
+                    }
+                }
                 $job = [$dir, $j]; break;
             }
         }, 'upload');
         if (!$job) break;
         [$dir, $j] = $job;
-        $GLOBALS['logFile'] = dirname($dir) . '/recorder.log';
+        $GLOBALS['logFile'] = dirname($j['rec'] ?? $dir) . '/recorder.log';
         $result = upload_step($dir, $j, $deadline); // updates $j
         queue_update(function (array &$q) use ($dir, $j, $result) {
             if ($result === 'done' || $result === 'failed') unset($q[$dir]);
@@ -2067,6 +2303,7 @@ function upload_step(string $dir, array &$j, float $deadline): string
 
     // 1. Start a resumable upload session.
     if (!$j['session']) {
+        if (!empty($j['rec'])) $dir = $j['rec'];
         $meta = json_decode((string)@file_get_contents("$dir/meta.json"), true) ?: [];
         $clean = fn($t) => str_replace(['<', '>'], '', (string)$t);
         $date  = substr((string)($meta['stream_started'] ?? date('Y-m-d')), 0, 10);
@@ -2076,8 +2313,13 @@ function upload_step(string $dir, array &$j, float $deadline): string
             : (strlen($base) > 100 ? substr($base, 0, 97) . '...' : $base);
         if ($mo && $mo['moments']) logmsg(sprintf('YouTube moments for %s: %d found%s', basename($dir), count($mo['moments']),
             $mo['labels'] ? ' - title gets: ' . implode(', ', $mo['labels']) : ''));
-        $desc  = $clean(youtube_description($meta, $mo ? $mo['moments'] : []));
+        $desc  = $clean(youtube_description($meta, $mo ? $mo['moments'] : [], $dir));
         $desc  = function_exists('mb_strcut') ? mb_strcut($desc, 0, 4900) : substr($desc, 0, 4900);
+        if (!empty($j['clip']) && function_exists('clip_upload_details')) { // a clip or Short instead of the whole stream
+            $cd = clip_upload_details($j['rec'], $j['clip']);
+            if (!$cd) return $fail('the clip is no longer listed');
+            [$title, $desc] = [$cd['title'], $cd['description']];
+        }
         [$code, $h, $body] = http_full('POST',
             'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
             ["Authorization: Bearer $tok", 'Content-Type: application/json; charset=UTF-8',
@@ -2177,8 +2419,10 @@ function handle_yt_error(int $code, string $body, array &$j, callable $pause, ca
  * The public YouTube description: only what viewers should see (title, categories, date, length,
  * moments). The internal summary (server folder, cron runs, gaps) stays in the recording folder.
  */
-function youtube_description(array $meta, array $moments): string
+function youtube_description(array $meta, array $moments, string $dir = ''): string
 {
+    // Chapters from the AI summary go first: YouTube reads the first list of times starting at 0:00 as chapters.
+    $chapters = $dir !== '' && function_exists('ai_chapters_text') ? ai_chapters_text($dir, (float)($meta['recorded_seconds'] ?? 0)) : '';
     $clock = function (float $t) { $t = (int)max(0, $t); return sprintf('%d:%02d:%02d', intdiv($t, 3600), intdiv($t, 60) % 60, $t % 60); };
     $who = (string)($meta['channel'] ?? 'The streamer');
     $start = strtotime((string)($meta['stream_started'] ?? '')) ?: time();
@@ -2191,14 +2435,16 @@ function youtube_description(array $meta, array $moments): string
         $g = (string)($c['game'] ?? '');
         if ($g !== '' && (!$games || end($games)[1] !== $g)) $games[] = [(float)($c['video'] ?? 0), $g];
     }
-    if (count($games) > 1) {
+    if (count($games) > 1 && $chapters !== '') {
+        $lines[] = 'Categories: ' . implode(', ', array_unique(array_column($games, 1))); // no second list of times next to the chapters
+    } elseif (count($games) > 1) {
         $lines[] = '';
         $lines[] = 'Categories:';
         foreach ($games as [$t, $g]) $lines[] = $clock($t) . ' ' . $g;
     } elseif (($meta['game'] ?? '') !== '') {
         $lines[] = 'Category: ' . $meta['game'];
     }
-    $out = implode("\n", $lines) . "\n\n";
+    $out = implode("\n", $lines) . "\n\n" . $chapters;
     if ($moments && function_exists('moments_description')) $out .= moments_description($moments);
     return $out . "Recorded with Stream Recorder\u{2122}\n";
 }
@@ -2210,6 +2456,7 @@ function finish_upload(string $dir, array $j, string $body): string
     if (!preg_match('/^[A-Za-z0-9_-]{6,20}$/', $id)) $id = ''; // only YouTube's own video id format
     $privacy = in_array($v['status']['privacyStatus'] ?? '', ['private', 'unlisted', 'public'], true) ? $v['status']['privacyStatus'] : YOUTUBE_PRIVACY;
     $url = $id !== '' ? "https://youtu.be/$id" : '';
+    if (!empty($j['clip']) && function_exists('clip_uploaded')) { clip_uploaded($j['rec'], $j['clip'], $id, $privacy, $j['account']); return 'done'; }
     $meta = json_decode((string)@file_get_contents("$dir/meta.json"), true) ?: [];
     $meta['youtube'] = ['id' => $id, 'url' => $url, 'account' => $j['account'], 'privacy' => $privacy, 'uploaded' => date('Y-m-d H:i:s')];
     file_put_contents("$dir/meta.json", json_encode($meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -2217,6 +2464,7 @@ function finish_upload(string $dir, array $j, string $body): string
     logmsg("YouTube upload DONE: " . ($url ?: '(no video id returned)') . " ($privacy)");
     alert('Uploaded to YouTube: ' . (($meta['title'] ?? '') !== '' ? $meta['title'] : basename($dir)),
         "The recording was uploaded to YouTube account '{$j['account']}' as $privacy:\n\n$url\n\nThe recording stays on the server.\n", 'success');
+    if (function_exists('ai_after_upload')) ai_after_upload($dir, $id, (string)$j['account']); // the thumbnail
     return 'done';
 }
 
@@ -2233,6 +2481,7 @@ function write_meta(string $recDir, array $s, string $display, array $extra = []
     $old = file_exists($f) ? (json_decode((string)file_get_contents($f), true) ?: []) : [];
     $meta = array_merge($old, [
         'channel'        => $display,
+        'platform'       => platform_of(basename(dirname($recDir))),
         'title'          => $s['title'] ?? '',
         'game'           => $s['game'] ?? '',
         'stream_started' => isset($s['started_at']) ? date('Y-m-d H:i:s', strtotime($s['started_at'])) : null,
@@ -2240,6 +2489,7 @@ function write_meta(string $recDir, array $s, string $display, array $extra = []
         'video_start'    => !empty($s['video_start']) ? local_time_ms((float)$s['video_start']) : null,
         'timeline'       => $s['timeline'] ?? null, // [[video seconds, local time], ...] at each part start
         'changes'        => $s['changes'] ?? [],    // title/category changes during the stream
+        'quality'        => $s['quality'] ?? ($old['quality'] ?? null),
         'timezone'       => date_default_timezone_get(),
     ], $extra);
     file_put_contents($f, json_encode($meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -2358,6 +2608,36 @@ function spawn_php(array $args): void
         . ' >> ' . escapeshellarg(__DIR__ . '/cron_output.txt') . ' 2>&1 < /dev/null &');
 }
 
+/**
+ * Stored keys that this REC_KEY can't unlock (Twitch token, YouTube accounts, Claude key): they were encrypted
+ * with another REC_KEY. Checked only when the key or the files change (decrypting is slow on purpose).
+ */
+function secrets_unreadable(string $rk): array
+{
+    $dir = secret_dir();
+    $files = glob("$dir/*.enc") ?: [];
+    if (!$files || $rk === '') return [];
+    $sig = hash('sha256', $rk . '|' . implode('|', array_map(function ($f) { return basename($f) . ':' . filemtime($f); }, $files)));
+    $st = load_state();
+    if (($st['secrets_sig'] ?? '') === $sig) return $st['secrets_bad'] ?? [];
+    $bad = [];
+    foreach ($files as $f) {
+        if (secret_decrypt((string)file_get_contents($f)) === null) {
+            $n = basename($f, '.enc');
+            $bad[] = $n === 'token' ? 'Twitch login' : ($n === 'anthropic' ? 'Claude API key' : (strpos($n, 'youtube_') === 0 ? "YouTube account '" . substr($n, 8) . "'" : $n));
+        }
+    }
+    if ($bad && ($st['secrets_bad'] ?? []) !== $bad) {
+        alert('Stored keys need the old REC_KEY',
+            'These can\'t be unlocked with the REC_KEY in your cron line: ' . implode(', ', $bad) . ".\n\n"
+            . "They were saved with a different REC_KEY. Either put the old REC_KEY back in the cron line, or set them up again:\n"
+            . "- Twitch login: a new secret/token_setup.txt (docs/twitch-token.md)\n- YouTube: export the account again from the PC uploader (docs/youtube.md)\n"
+            . "- Claude: paste the API key again on the AI summaries card.\n", 'warning');
+    }
+    save_state(array_merge(load_state(), ['secrets_sig' => $sig, 'secrets_bad' => $bad]));
+    return $bad;
+}
+
 /** record.php without a streamer name, every minute from cron. */
 function run_manager(): void
 {
@@ -2368,8 +2648,16 @@ function run_manager(): void
         file_put_contents($GLOBALS['logFile'], substr($keep, (int)strpos($keep, "\n") + 1));
     }
     // For the dashboard: settings it shows or needs (it can't read config.php itself).
+    // (and the setup check: what the cron job's PHP has - the dashboard's web PHP can differ)
+    $rk = (string)getenv('REC_KEY');
     @file_put_contents(RECORDINGS_DIR . '/.settings.json', json_encode(['timezone' => date_default_timezone_get(),
-        'quality' => QUALITY, 'convert_speed' => CONVERT_SPEED, 'php' => PHP_VERSION, 'updated' => time()]));
+        'quality' => QUALITY, 'convert_speed' => CONVERT_SPEED, 'php' => PHP_VERSION, 'updated' => time(),
+        'version' => RECORDER_VERSION, 'php_binary' => PHP_BINARY,
+        'rec_key' => $rk === '' ? 'missing' : (preg_match('/^[A-Za-z0-9]{16,}$/', $rk) ? 'ok' : 'weak'),
+        'exec' => exec_available(), 'ffmpeg' => exec_available() ? (find_ffmpeg() ?: null) : null, 'ffmpeg_problem' => $GLOBALS['ffmpegProblem'] ?? null,
+        'ext' => ['curl' => extension_loaded('curl'), 'openssl' => extension_loaded('openssl'), 'mbstring' => extension_loaded('mbstring'),
+            'gd' => function_exists('imagettftext'), 'font' => function_exists('ai_font') && ai_font() !== null],
+        'gap_repair' => GAP_REPAIR, 'secrets_unreadable' => secrets_unreadable($rk), 'ytdlp' => function_exists('find_ytdlp') ? find_ytdlp() : null]));
     if (!exec_available()) {
         $st = load_state();
         if (empty($st['exec_alerted'])) {
@@ -2383,12 +2671,13 @@ function run_manager(): void
         logmsg('Created channels.json - add streamers on the dashboard');
     }
     foreach (channels_load(true) as $ch => $c) {
-        if (!is_string($ch) || !preg_match('/^[a-z0-9_]{1,25}$/', $ch)) continue;
+        if (!is_string($ch) || (platform_parse($ch)['key'] ?? null) !== $ch) continue;
         $st = json_decode((string)@file_get_contents(RECORDINGS_DIR . "/$ch/state.json"), true) ?: [];
         // Switched on: record. Switched off with a recording still open: wrap it up.
         if (!empty($c['enabled']) || !empty($st['stream_id'])) spawn_php([$ch]);
     }
     spawn_php(['--io-sampler']);
+    if (function_exists('ai_work_due') && ai_work_due()) spawn_php(['--ai']); // questions, live check-ins, weekly digest
 
     $lk = fopen(RECORDINGS_DIR . '/.manager.lock', 'c');
     if (!$lk || !flock($lk, LOCK_EX | LOCK_NB)) return; // the previous one is still uploading
@@ -2396,12 +2685,51 @@ function run_manager(): void
     manager_checks();
     process_secret_setups();
     check_token_health();
+    if (function_exists('process_gap_repairs')) process_gap_repairs();
     process_conversions();
     if (function_exists('process_scans')) process_scans();
     if (function_exists('process_speech_lib')) process_speech_lib();
     if (function_exists('process_summaries')) process_summaries();
     process_uploads();
+    if (function_exists('process_clips')) process_clips();
+    process_storage_rules();
     flock($lk, LOCK_UN);
+}
+
+/** Is a recording in use right now (recording, converting, uploading, scanning, being summarised)? */
+function recording_in_use(string $d): bool
+{
+    $ch = basename(dirname($d));
+    $st = json_decode((string)@file_get_contents(RECORDINGS_DIR . "/$ch/state.json"), true) ?: [];
+    if (!empty($st['stream_id']) && ($st['dir'] ?? '') === basename($d)) return true;
+    foreach (['.convert_queue.json', '.upload_queue.json'] as $q) {
+        $j = json_decode((string)@file_get_contents(RECORDINGS_DIR . "/$q"), true) ?: [];
+        if (isset($j[$d]) || isset($j[RECORDINGS_DIR . "/$ch/" . basename($d)])) return true;
+    }
+    if (function_exists('scan_load') && in_array(scan_load($d)['state'] ?? '', ['ask', 'requested', 'preparing', 'ready', 'scanning'], true)) return true;
+    if (function_exists('summary_load') && in_array(summary_load($d)['state'] ?? '', SUMMARY_ACTIVE, true)) return true;
+    foreach (json_decode((string)@file_get_contents("$d/clips.json"), true) ?: [] as $c) if (in_array($c['state'] ?? '', ['queued', 'cutting'], true)) return true;
+    if (function_exists('gaps_hold') && gaps_hold($d)) return true;
+    return false;
+}
+
+/** Hourly in the manager: each streamer's storage rule deletes old footage (the text stays). */
+function process_storage_rules(): void
+{
+    $f = RECORDINGS_DIR . '/.storage_rules.json';
+    $last = (int)(json_decode((string)@file_get_contents($f), true)['checked'] ?? 0);
+    if (time() - $last < 3600) return;
+    @file_put_contents($f, json_encode(['checked' => time()]));
+    foreach (channels_load(true) as $ch => $c) {
+        if (!is_string($ch) || !is_array($c) || empty($c['storage']) || !preg_match(STREAMER_KEY_RE, $ch)) continue;
+        $chanDir = RECORDINGS_DIR . "/$ch";
+        foreach (storage_plan($chanDir, (array)$c['storage'], 'recording_in_use') as $d => $why) {
+            $freed = delete_footage($d, "storage rule: $why");
+            $line = $freed === null ? 'Storage rule: could not delete all footage of ' . basename($d)
+                : sprintf('Storage rule (%s): video of %s deleted, %s freed - chat, transcript and summary are kept', $why, basename($d), size_text($freed));
+            @file_put_contents("$chanDir/recorder.log", '[' . date('Y-m-d H:i:s') . "] $line\n", FILE_APPEND | LOCK_EX);
+        }
+    }
 }
 
 /** Once a minute in the manager: early disk warning, and a warning when this folder is reachable from the web. */
@@ -2549,6 +2877,8 @@ function finalize(array $s, string $display, string $chanDir): void
     ]) . "\n";
 
     $yt = youtube_account();
+    write_meta($recDir, $s, $display, ['stream_ended' => date('Y-m-d H:i:s'), 'recorded_seconds' => round((float)$s['seconds'])]);
+    $gapsWait = function_exists('gaps_after_stream') && gaps_after_stream($recDir);
     $scanAsked = function_exists('scan_after_stream') && scan_after_stream($recDir, channel_settings((string)($GLOBALS['channel'] ?? '')));
     $converting = false;
     if (AUTO_CONVERT && video_sources($recDir)) {
@@ -2566,13 +2896,24 @@ function finalize(array $s, string $display, string $chanDir): void
         $summary .= "YouTube:          will be uploaded (private) to account '$yt'" . ($converting ? ' after MP4 conversion' : '')
             . ($scanAsked ? ', after your PC-scan choice (at most ' . SCAN_WAIT_HOURS . ' h)' : '') . "\n";
     }
+    if ($gapsWait) $summary .= "Gap repair:       holes (ad breaks, drops) are filled from Twitch's VOD first, then converted\n";
     if ($scanAsked) $summary .= "PC scan:          choose Scan or Skip on the dashboard (subtitles, translation, spoken moments)\n";
-    if (function_exists('summary_after_stream') && summary_after_stream($recDir)) {
+    // No video (refused, or only seconds): no summary - there's nothing to watch, and it would cost for nothing.
+    if ((float)($s['seconds'] ?? 0) < 60) {
+        $summary .= "AI summary:       skipped - less than a minute of video was recorded\n";
+    } elseif (function_exists('summary_after_stream') && summary_after_stream($recDir)) {
         $summary .= "AI summary:       written by Claude" . ($scanAsked ? ' after your PC-scan choice' : '') . " - it appears on the dashboard\n";
     }
 
     write_meta($recDir, $s, $display, ['stream_ended' => date('Y-m-d H:i:s'), 'recorded_seconds' => round((float)$s['seconds'])]);
     embed_meta_in_chat($recDir);
+    // Emotes from BetterTTV, FrankerFaceZ and 7TV as they are now, so the player can show them as pictures.
+    if (platform_of(basename($chanDir)) === 'twitch' && is_file("$recDir/chat.txt")) {
+        $uid = (string)($s['user_id'] ?? '');
+        if ($uid === '') { $i = get_stream_info(basename($chanDir)); $uid = is_array($i) ? (string)($i['user_id'] ?? '') : ''; }
+        $extra = emotes_third_party($uid);
+        if ($extra) { $e = emotes_load($recDir); $e['extra'] = $extra; emotes_save($recDir, $e); }
+    }
     $mo = apply_moments($recDir);
     if ($mo && $mo['moments']) {
         $summary .= "\nMoments found:    " . count($mo['moments']) . ($mo['labels'] ? ' (' . implode(', ', $mo['labels']) . ')' : '');

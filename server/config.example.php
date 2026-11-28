@@ -95,6 +95,25 @@ define('UPLOAD_CHUNK_MB', 16);
 // false = show only who wrote it, so nothing viewers type ends up in your description.
 define('MOMENTS_QUOTE_CHAT', true);
 
+// ---------------------------------------------------------------- gap repair (Twitch)
+
+// Holes in a recording (ad breaks when you get ads, missed segments, short drops) are filled from the
+// stream's Twitch VOD right after the stream, before the MP4 conversion. Needs the streamer to keep VODs
+// (most do; subscriber-only VODs work with your Twitch login when you are subscribed). false = leave holes.
+define('GAP_REPAIR', true);
+
+// ---------------------------------------------------------------- Kick
+
+// Kick's chat: the recorder asks Kick which realtime service to use (Centrifugo since October 2026).
+// define('KICK_PUSHER_KEY', '34bf7a0ff419a2a775b9');   // only used if Kick offers Pusher again
+
+// ---------------------------------------------------------------- YouTube Live
+
+// YouTube hands its live video to servers less and less; yt-dlp (with deno next to it) solves the player
+// challenge so the video comes through. Put both in bin/ next to record.php (see docs/platforms.md), or say
+// where yt-dlp is. Not needed for Twitch and Kick.
+// define('YTDLP_PATH', '/home/you/bin/yt-dlp');
+
 // ---------------------------------------------------------------- PC scan
 
 // When a streamer's "PC scan" setting is "ask", its YouTube upload waits for your Scan/Skip choice
@@ -102,6 +121,13 @@ define('MOMENTS_QUOTE_CHAT', true);
 // The sound for the scan is cut at 2 x CONVERT_SPEED (only reading counts towards the IO limit), or at
 // CONVERT_SPEED while a stream records (with CONVERT_SPEED 0 it then waits until nothing records).
 define('SCAN_WAIT_HOURS', 24);
+
+// ---------------------------------------------------------------- AI thumbnails
+
+// The thumbnail's text needs a bold TrueType font. Most servers have one (DejaVu, Liberation, FreeSans)
+// and it is found by itself. If the dashboard says "without text", put a .ttf file of your choice
+// next to record.php as thumbnail-font.ttf, or give its full path here.
+// define('THUMBNAIL_FONT', '/home/you/fonts/MyFont-Bold.ttf');
 
 // ---------------------------------------------------------------- logging
 
