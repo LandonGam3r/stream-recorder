@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.0.0'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.1.0'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -97,6 +97,7 @@ if (is_file(__DIR__ . '/moments.php')) require_once __DIR__ . '/moments.php';
 if (is_file(__DIR__ . '/scan.php')) require_once __DIR__ . '/scan.php';     // PC scan (subtitles, translation, spoken moments)
 if (is_file(__DIR__ . '/summary.php')) require_once __DIR__ . '/summary.php'; // AI summary of a stream
 if (is_file(__DIR__ . '/summary.php') && is_file(__DIR__ . '/ai.php')) require_once __DIR__ . '/ai.php'; // chapters, thumbnails, clips, ask, check-ins, digest
+if (is_file(__DIR__ . '/home.php')) require_once __DIR__ . '/home.php';   // status page, streamer pictures, recording previews
 const IO_SAMPLE_INTERVAL = 5; // seconds between IO measurements for the dashboard graph
 
 $argvList = $argv ?? ($_SERVER['argv'] ?? []);
@@ -246,8 +247,9 @@ if (!$isSuccessor) {
     if ($info === false) {
         logmsg($P['label'] . ' API error while checking live status' . (!empty($GLOBALS['platformError']) ? ' (' . $GLOBALS['platformError'] . ')' : ''));
         // Kick / YouTube refusing this server for 15 minutes in a row: say so once (they block some web servers).
+        $state['platform_errors'] = ($state['platform_errors'] ?? 0) + 1;   // also the status page's measure
+        save_state($state);
         if ($P['platform'] !== 'twitch') {
-            $state['platform_errors'] = ($state['platform_errors'] ?? 0) + 1;
             if ($state['platform_errors'] === 15) {
                 alert("{$P['label']} refuses this server ({$P['name']})",
                     "For 15 minutes the live check of '{$P['name']}' on {$P['label']} failed: " . ($GLOBALS['platformError'] ?? 'no answer') . ".\n\n"
@@ -2683,6 +2685,7 @@ function run_manager(): void
     if (!$lk || !flock($lk, LOCK_EX | LOCK_NB)) return; // the previous one is still uploading
     stop_conversions_check();
     manager_checks();
+    if (function_exists('status_tick')) status_tick();
     process_secret_setups();
     check_token_health();
     if (function_exists('process_gap_repairs')) process_gap_repairs();
@@ -2693,6 +2696,8 @@ function run_manager(): void
     process_uploads();
     if (function_exists('process_clips')) process_clips();
     process_storage_rules();
+    if (function_exists('process_channel_images')) process_channel_images();
+    if (function_exists('process_previews')) process_previews();
     flock($lk, LOCK_UN);
 }
 

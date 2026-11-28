@@ -74,3 +74,11 @@ $GLOBALS['hlsInit'] = null;
 same($GLOBALS['hlsInit'], 'init.mp4', 'EXT-X-MAP init segment found');
 same($segs[0]['url'] ?? null, 'seg5.m4s', 'fMP4 segment listed');
 $GLOBALS['hlsInit'] = null;
+
+// 2.1 status page: alerts are matched to the right part.
+same(status_part_of('YouTube refuses the video (cozy)'), 'youtube_video', 'status: YouTube video');
+same(status_part_of('Kick refuses this server (x)'), 'kick', 'status: Kick');
+same(status_part_of('MP4 conversion failed: abc'), 'conversion', 'status: conversion');
+same(status_part_of('YouTube upload failed: abc'), 'upload', 'status: upload');
+same(status_part_of('Twitch token stopped working'), 'twitch_login', 'status: Twitch login');
+same(status_part_of('Summary ready: abc'), null, 'status: good news is no incident');

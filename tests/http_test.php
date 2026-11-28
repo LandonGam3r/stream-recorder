@@ -133,6 +133,9 @@ try {
     [$c, , $b] = req($port, 'GET', '/?guide=list', [], null, $cookie);
     $check($c === 200 && strpos($b, '"name":"platforms"') !== false, 'guides: list');
     foreach (['../config', 'x', 'readme.md'] as $n) { [$c] = req($port, 'GET', '/?guide=' . rawurlencode($n), [], null, $cookie); $check($c === 404, "guide '$n' refused"); }
+    foreach (['../secret', 'a b', 'somestreamer/../x'] as $n) { [$c] = req($port, 'GET', '/?chimg=' . rawurlencode($n), [], null, $cookie); $check($c === 404, "streamer picture '$n' refused"); }
+    [$c] = req($port, 'GET', '/?chimg=somestreamer', [], null, $cookie);
+    $check($c === 404, 'streamer picture: none yet');
     [$c] = req($port, 'GET', '/?guide=list');
     $check($c === 404, 'guides: not without logging in');
     [$c] = req($port, 'POST', '/?lookup=1', ['Content-Type: application/json'], json_encode(['name' => 'abc']), $cookie);

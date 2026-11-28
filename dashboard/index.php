@@ -26,7 +26,7 @@ foreach ([
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
-const DASHBOARD_VERSION = '2.0.0';
+const DASHBOARD_VERSION = '2.1.0';
 
 /** Before the first cron run: the cron line to add and what the web server already has. No secrets in it. */
 function first_setup_page(): void
@@ -73,6 +73,7 @@ define('REC_DIR', recorder_dir());
 if (REC_DIR !== '' && is_file(REC_DIR . '/platforms.php')) require_once REC_DIR . '/platforms.php';
 if (REC_DIR !== '' && is_file(REC_DIR . '/archive.php')) require_once REC_DIR . '/archive.php';
 if (REC_DIR !== '' && is_file(REC_DIR . '/streamdata.php')) require_once REC_DIR . '/streamdata.php'; // viewers, emotes, bookmarks, search
+if (REC_DIR !== '' && is_file(REC_DIR . '/home.php')) require_once REC_DIR . '/home.php';             // status page parts
 if (!defined('STREAMER_KEY_RE')) define('STREAMER_KEY_RE', '/^[a-z0-9_]{1,40}$/');
 // ==================================================================
 
@@ -286,7 +287,7 @@ function login_page(string $error = '', int $code = 200): void
 }
 
 if (!$authed) {
-    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'guide', 'search', 'bookmarks', 'aiextra']));
+    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'guide', 'chimg', 'search', 'bookmarks', 'aiextra']));
     if (isset($_GET['api']) || isset($_GET['io'])) { // the open dashboard noticed it's logged out: reload shows the login form
         http_response_code(401);
         header('Content-Type: application/json');
@@ -427,6 +428,7 @@ function collect(): array
                 'text_only' => !empty($meta['footage_deleted']) ? ['when' => $meta['footage_deleted'], 'why' => $meta['footage_deleted_why'] ?? '', 'freed' => $meta['footage_bytes'] ?? 0] : null,
                 'keep_footage' => !empty($meta['keep_footage']),
                 'extras' => ai_extras_info($d),
+                'preview' => is_file("$d/preview.jpg") ? (int)filemtime("$d/preview.jpg") : null,
                 'gaps' => is_file("$d/gaps.json") ? (function ($g) { return ['state' => $g['state'] ?? '', 'note' => $g['note'] ?? null, 'holes' => count($g['holes'] ?? []), 'missing' => $g['missing'] ?? 0, 'added' => $g['added'] ?? null]; })(read_json("$d/gaps.json")) : null,
             ];
         }
@@ -465,6 +467,7 @@ function collect(): array
             'storage' => $list[$name]['storage'] ?? null,
             'not_found' => !empty($st['not_found']),
             'wrapping_up' => !empty($st['stream_id']) && empty($list[$name]['enabled']),
+            'images' => (function ($j) { return ['avatar' => !empty($j['avatar']), 'banner' => !empty($j['banner']), 'v' => (int)($j['at'] ?? 0)]; })(read_json("$chanDir/.images.json")),
             'checkin' => $recording && !empty($st['dir']) ? (function ($f) { $l = read_json($f); return $l ? end($l) : null; })("$chanDir/{$st['dir']}/checkins.json") : null,
         ];
     }
@@ -538,8 +541,26 @@ function collect(): array
         'webroot_risk' => recorder_in_webroot(),
         'last_cron_age' => is_file(REC_DIR . '/last_run.txt') ? time() - filemtime(REC_DIR . '/last_run.txt') : null,
         'setup' => setup_checks(),
+        'status' => status_info(),
         'version' => ['dashboard' => DASHBOARD_VERSION, 'recorder' => (string)(read_json(REC_DIR . '/recordings/.settings.json')['version'] ?? ''), 'update' => update_info()],
     ];
+}
+
+/** The status page: each part's state now, per-day counts (60 days) and recent incidents from the alerts. */
+function status_info(): ?array
+{
+    if (!defined('STATUS_PARTS')) return null;
+    $s = read_json(REC_DIR . '/recordings/.status.json');
+    $incidents = [];
+    foreach (read_json(REC_DIR . '/recordings/.notifications.json') as $n) {
+        if (($n['level'] ?? '') !== 'warning' || time() - (int)strtotime((string)($n['time'] ?? '')) > 14 * 86400) continue;
+        $part = status_part_of((string)($n['subject'] ?? ''));
+        if (!$part) continue;
+        $incidents[] = ['part' => $part, 'time' => $n['time'], 'subject' => $n['subject'], 'channel' => $n['channel'] ?? '',
+            'resolved' => ($s['now'][$part][0] ?? 'ok') === 'ok'];
+        if (count($incidents) >= 10) break;
+    }
+    return ['parts' => STATUS_PARTS, 'now' => $s['now'] ?? new stdClass(), 'days' => $s['days'] ?? new stdClass(), 'at' => $s['at'] ?? null, 'incidents' => $incidents];
 }
 
 /**
@@ -651,7 +672,7 @@ function file_type(string $name): ?string
     $fixed = ['video.mp4' => 'video/mp4', 'chat.txt' => 'text/plain; charset=utf-8', 'meta.json' => 'application/json',
               'transcript.json' => 'application/json', 'transcript.txt' => 'text/plain; charset=utf-8',
               'ai_summary.md' => 'text/plain; charset=utf-8', 'emotes.json' => 'application/json',
-              'viewers.txt' => 'text/plain; charset=utf-8', 'bookmarks.json' => 'application/json', 'thumbnail.jpg' => 'image/jpeg',
+              'viewers.txt' => 'text/plain; charset=utf-8', 'bookmarks.json' => 'application/json', 'thumbnail.jpg' => 'image/jpeg', 'preview.jpg' => 'image/jpeg',
               'checkins.json' => 'application/json'];
     if (isset($fixed[$name])) return $fixed[$name];
     if (preg_match('/^subtitles(\.[a-z]{2,3}(-[A-Za-z]{2,4})?)?\.vtt$/', $name)) return 'text/vtt; charset=utf-8';
@@ -1650,6 +1671,22 @@ if (isset($_GET['footage'])) {
     exit;
 }
 
+// ---------------------------------------------------------------- a streamer's profile picture / banner (fetched by the recorder)
+if (isset($_GET['chimg'])) {
+    $ch = (string)$_GET['chimg'];
+    $kind = ($_GET['kind'] ?? '') === 'banner' ? 'banner' : 'avatar';
+    if (!preg_match(STREAMER_KEY_RE, $ch)) not_found();
+    $info = read_json(REC_DIR . "/recordings/$ch/.images.json");
+    $f = REC_DIR . "/recordings/$ch/.$kind";
+    $type = (string)($info[$kind] ?? '');
+    if (!in_array($type, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true) || !is_file($f)) not_found();
+    header('Content-Type: ' . $type);
+    header('Cache-Control: private, max-age=86400');
+    header('X-Content-Type-Options: nosniff');
+    readfile($f);
+    exit;
+}
+
 // ---------------------------------------------------------------- guides: the project's documentation, read in the dashboard
 /** Guide name => [title, path in the repository]. Only these are ever fetched. */
 const GUIDES = [
@@ -2205,42 +2242,191 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .bar.convert > i { background: #3ccf91; }
   .p-convert-queued { color: var(--muted); }
   .err { background: rgba(255,107,107,.1); color: var(--bad); border: 1px solid rgba(255,107,107,.3); padding: 10px 14px; border-radius: 10px; display: none; }
+
+  /* ---- 2.1 layout: pages, navigation, cards */
+  .u { position: absolute; left: -9999px; }
+  [hidden] { display: none !important; }
+  header { padding: 12px 24px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 700; font-size: 17px; }
+  .brand img { width: 30px; height: 30px; border-radius: 8px; }
+  .mainnav { display: flex; gap: 4px; flex-wrap: wrap; flex: 1 1 auto; justify-content: center; }
+  .mainnav a { color: #c9cbd6; text-decoration: none; padding: 7px 12px; border-radius: 8px; }
+  .mainnav a:hover { background: #1d1f28; }
+  .mainnav a.on { background: #1d1f28; color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+  footer { max-width: 1240px; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  .foot-left { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 13px; }
+  .foot-left a { color: #b3a6ff; text-decoration: none; }
+  .foot-right { display: flex; gap: 8px; align-items: center; }
+  main { max-width: 1240px; }
+  .pagehead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .pagehead h1, .view > div > h1, #statusPage h1, .setnav h1 { margin: 0; font-size: 26px; font-weight: 700; }
+  .view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .small { font-size: 12px; } .muted { color: var(--muted); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .panel h2 { margin: 0 0 8px; font-size: 18px; }
+  .panelhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .panelhead a, .panel a { color: #b3a6ff; text-decoration: none; font-size: 13px; }
+  .bigtiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .bigtile { display: flex; flex-direction: column; gap: 8px; padding: 22px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); color: var(--text); text-decoration: none; min-height: 120px; transition: border-color .15s, transform .15s; }
+  .bigtile:hover { border-color: #5b4fb0; transform: translateY(-1px); }
+  .bigtile b { font-size: 18px; } .bigtile span { color: var(--muted); font-size: 13px; }
+  .bigtile svg { color: #7ee0b4; } .bigtile.main { background: #1d1838; border-color: #3a3170; } .bigtile.main svg { color: #b3a6ff; } .bigtile.main span { color: #b6b1d6; }
+  .homerow { display: flex; flex-wrap: wrap; gap: 14px; }
+  #liveNow { flex: 999 1 520px; min-width: 0; } #alertsMini { flex: 1 1 320px; min-width: 0; }
+  .liverow { display: flex; gap: 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
+  .panel a.liverow { color: var(--text); font-size: 14px; }
+  .liverow:hover b { text-decoration: underline; }
+  .liveinfo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .livename { display: flex; gap: 10px; align-items: center; }
+  .livebadge, .slive { color: #fff; background: #e5484d; border-radius: 99px; padding: 2px 8px; font-size: 11px; font-weight: 700; }
+  .minialerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+  .minialerts li { display: flex; gap: 8px; align-items: baseline; }
+  .minialerts .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+  .minialerts .dot.warning { background: var(--warn); } .minialerts .dot.success { background: var(--ok); }
+  .avatar { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; overflow: hidden; flex: none; color: #0e0f13; font-weight: 700; background: #2c2f3d; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .fchip { background: var(--panel); color: #c9cbd6; border: 1px solid #2c2f3d; border-radius: 99px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+  .fchip.on { background: #2a2450; border-color: #5b4fb0; color: var(--text); }
+  .sgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .scard { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; color: var(--text); text-decoration: none; transition: border-color .15s, transform .15s; }
+  .scard:hover { border-color: #5b4fb0; transform: translateY(-1px); }
+  .scard.off { opacity: .72; }
+  .scard.add { align-items: center; justify-content: center; gap: 8px; min-height: 240px; border-style: dashed; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+  .sbanner, .pbanner { position: relative; height: 104px; background: #22242d; overflow: hidden; }
+  .sbanner img, .pbanner img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .plain-twitch { background: #2b2450; } .plain-kick { background: #173a2c; } .plain-youtube { background: #3d1d22; }
+  .splat { position: absolute; top: 10px; left: 10px; padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 700; background: rgba(0,0,0,.6); color: #c4b5ff; }
+  .splat.plat-kick { color: #7ee0b4; } .splat.plat-youtube { color: #ff9b9b; }
+  .splat.inline { position: static; vertical-align: middle; font-size: 12px; background: #23252f; }
+  .slive { position: absolute; top: 10px; right: 10px; }
+  .swho { display: flex; gap: 12px; align-items: flex-end; padding: 0 16px; margin-top: -26px; position: relative; }
+  .swho .avatar { border: 3px solid var(--panel); }
+  .swho b { font-size: 16px; } .swho > div { padding-bottom: 4px; min-width: 0; }
+  .swho .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+  .sstats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 14px 16px 16px; }
+  .sstats div { display: flex; flex-direction: column; gap: 2px; }
+  .pbanner { height: 150px; border-radius: 14px; }
+  .phero { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end; margin-top: -48px; padding: 0 18px; position: relative; }
+  .phero .ptxt { margin-top: 56px; }
+  .phero .avatar { border: 4px solid var(--bg); }
+  .ptxt { flex: 1 1 300px; padding-bottom: 4px; } .ptxt a { color: #b3a6ff; text-decoration: none; }
+  .ptxt h1 { margin: 4px 0; font-size: 28px; }
+  .pswitch { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; color: var(--muted); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+  .tabs a { padding: 10px 14px; color: var(--muted); text-decoration: none; }
+  .tabs a.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
+  .tabpane .settings { border: 0; padding: 0; }
+  .rectable td.rthumb { width: 168px; padding-right: 14px; position: relative; }
+  .rthumb img, .rthumb .nopic { display: flex; align-items: center; justify-content: center; width: 160px; height: 90px; border-radius: 8px; object-fit: cover; background: #22242d; color: var(--muted); font-size: 12px; }
+  .rthumb .rlen { position: absolute; right: 20px; top: 74px; background: rgba(0,0,0,.75); border-radius: 4px; padding: 1px 5px; font-size: 11px; }
+  details.more { position: relative; display: inline-block; }
+  details.more > summary { list-style: none; cursor: pointer; }
+  details.more > summary::-webkit-details-marker { display: none; }
+  details.more .menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: flex; flex-direction: column; gap: 4px; min-width: 180px; padding: 8px; background: #1d1f28; border: 1px solid #2c2f3d; border-radius: 10px; box-shadow: 0 12px 30px rgba(0,0,0,.45); }
+  details.more .menu .act { text-align: left; width: 100%; }
+  .settings-layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .setnav { flex: 1 1 200px; display: flex; flex-direction: column; gap: 4px; }
+  .setnav h1 { margin-bottom: 12px !important; }
+  .setnav a { padding: 9px 12px; border-radius: 8px; color: #c9cbd6; text-decoration: none; }
+  .setnav a.on { background: #1d1f28; color: var(--text); font-weight: 600; }
+  .setpane { flex: 999 1 560px; min-width: 0; display: grid; gap: 16px; }
+  .setpane > div { display: grid; gap: 16px; }
+  .acts.left { justify-content: flex-start; }
+  .sbanner-status { display: flex; align-items: center; gap: 12px; padding: 16px 20px; border-radius: 12px; border: 1px solid; }
+  .sbanner-status b { flex: 1; font-size: 16px; }
+  .sbanner-status.ok { background: rgba(60,207,145,.08); border-color: rgba(60,207,145,.35); } .sbanner-status.warn { background: rgba(242,184,75,.08); border-color: rgba(242,184,75,.35); } .sbanner-status.bad { background: rgba(255,107,107,.08); border-color: rgba(255,107,107,.35); }
+  .sdot { width: 12px; height: 12px; border-radius: 50%; background: currentColor; }
+  .sbanner-status.ok .sdot { color: var(--ok); } .sbanner-status.warn .sdot { color: var(--warn); } .sbanner-status.bad .sdot { color: var(--bad); }
+  .statuslist { padding: 4px 18px; }
+  .srow2 { padding: 14px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .srow2:last-child { border-bottom: 0; }
+  .srowtop, .srowfoot { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .sstate { font-weight: 600; font-size: 13px; } .sstate.ok { color: var(--ok); } .sstate.warn { color: var(--warn); } .sstate.bad { color: var(--bad); }
+  .sbars { display: flex; gap: 2px; height: 26px; }
+  .sbar { flex: 1; border-radius: 2px; background: #2c2f3d; } .sbar.ok { background: var(--ok); } .sbar.warn { background: var(--warn); } .sbar.bad { background: var(--bad); }
+  .incident.resolved b::after { content: ' · resolved'; color: var(--ok); font-weight: 400; font-size: 13px; }
+  #statusPage { display: grid; gap: 16px; } #statusPage h2 { margin: 8px 0 0; font-size: 18px; }
+  @media (max-width: 760px) {
+    .bigtiles { grid-template-columns: minmax(0, 1fr); }
+    .mainnav { order: 3; flex-basis: 100%; justify-content: flex-start; }
+    .rectable td.rthumb { display: none; }
+    .sbars { gap: 1px; }
+    .hstat .chip { display: none; }
+    .mainnav a { padding: 6px 9px; }
+    .bigtile { min-height: 0; padding: 16px; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1>Stream Recorder™</h1>
+  <a class="brand" href="#home"><img src="<?= htmlspecialchars(FAVICON) ?>" alt=""><span>Stream Recorder™</span></a>
+  <nav class="mainnav" aria-label="Pages">
+    <a href="#home" data-nav="home">Home</a>
+    <a href="#streamers" data-nav="streamers">Streamers</a>
+    <a href="#search" data-nav="search">Search</a>
+    <a href="#status" data-nav="status">Status</a>
+    <a href="#settings" data-nav="settings">Settings</a>
+  </nav>
   <div class="hstat">
     <span class="chip" id="hToken"></span>
     <span class="chip" id="hCron"></span>
-    <span class="updated" id="updated">Loading…</span>
-    <span class="logout"><button class="act" id="guideBtn" title="The guides: setting up, using the dashboard, Kick and YouTube, AI, troubleshooting">Guides</button><button class="act" id="setupBtn" title="What works, what's missing, and the cron line">Setup check</button><button class="act" id="logoutBtn" title="Log out in this browser">Log out</button><button class="act" id="logoutAllBtn" title="End every login, on all your devices and browsers">Log out everywhere</button></span>
+    <button class="act" id="guideBtn" title="The guides: setting up, using the dashboard, Kick and YouTube, AI, troubleshooting">Guides</button>
+    <button class="act" id="logoutBtn" title="Log out in this browser">Log out</button>
   </div>
 </header>
 <main>
   <div class="err" id="err"></div>
   <div id="notices"></div>
-  <div class="strip" id="strip"></div>
-  <div id="io"></div>
-  <div id="scanAsks"></div>
-  <div id="alerts"></div>
-  <div id="searchBox"></div>
-  <div class="streamers-head">
-    <h2>Streamers</h2>
-    <form id="addForm" autocomplete="off">
-      <input id="addName" placeholder="Channel name or link" maxlength="120" spellcheck="false" title="A channel name (you then pick Twitch, Kick or YouTube), or a link: twitch.tv/name, kick.com/name, youtube.com/@name">
-      <label class="chk"><input type="checkbox" id="addOn" checked> record right away</label>
-      <button class="act add" type="submit">Add streamer</button>
-      <span id="addErr" class="del-err"></span>
-    </form>
-  </div>
-  <div id="channels"></div>
-  <div id="momentsBox"></div>
-  <div id="aiBox"></div>
+
+  <section class="view" data-view="home">
+    <div class="pagehead"><h1 id="hello">Stream Recorder</h1><span class="muted" id="helloSub"></span></div>
+    <div class="strip" id="strip"></div>
+    <div class="bigtiles" id="bigTiles"></div>
+    <div id="scanAsks"></div>
+    <div class="homerow"><div id="liveNow"></div><div id="alertsMini"></div></div>
+    <div id="io"></div>
+  </section>
+
+  <section class="view" data-view="streamers">
+    <div class="pagehead">
+      <h1>Streamers</h1>
+      <form id="addForm" autocomplete="off">
+        <label for="addName" class="u">Channel name or link</label>
+        <input id="addName" placeholder="Channel name or link" maxlength="120" spellcheck="false" title="A channel name (you then pick Twitch, Kick or YouTube), or a link: twitch.tv/name, kick.com/name, youtube.com/@name">
+        <label class="chk"><input type="checkbox" id="addOn" checked> record right away</label>
+        <button class="act add primary" type="submit">Add streamer</button>
+        <span id="addErr" class="del-err"></span>
+      </form>
+    </div>
+    <div class="filters" id="filters"></div>
+    <div class="sgrid" id="sgrid"></div>
+  </section>
+
+  <section class="view" data-view="streamer"><div id="streamerPage"></div></section>
+
+  <section class="view" data-view="search"><div id="searchBox"></div></section>
+
+  <section class="view" data-view="alerts"><div id="alerts"></div></section>
+
+  <section class="view" data-view="status"><div id="statusPage"></div></section>
+
+  <section class="view" data-view="settings">
+    <div class="settings-layout">
+      <nav class="setnav" id="setNav" aria-label="Settings sections"></nav>
+      <div class="setpane">
+        <div data-pane="ai"><div id="aiBox"></div></div>
+        <div data-pane="youtube"><div id="momentsBox"></div><div id="ytAccounts"></div></div>
+        <div data-pane="setup"><div id="setupPane"></div></div>
+        <div data-pane="account"><div id="accountPane"></div></div>
+      </div>
+    </div>
+  </section>
 </main>
 <footer>
-  <span class="foot-chip">&copy; <?= date('Y') ?> · <a href="https://github.com/LandonGam3r/stream-recorder" target="_blank" rel="noopener noreferrer">Stream Recorder™</a> · By Landon</span>
-  <button class="act totop" id="toTop" type="button" title="Back to the top" aria-label="Back to the top">&uarr;</button>
+  <div class="foot-left"><a href="#settings/setup">Setup check</a><a href="#" id="footGuides">Guides</a><a href="#status">Status</a><span class="muted" id="footVersion"></span><span class="muted" id="updated">Loading…</span></div>
+  <div class="foot-right"><span class="foot-chip">&copy; <?= date('Y') ?> · <a href="https://github.com/LandonGam3r/stream-recorder" target="_blank" rel="noopener noreferrer">Stream Recorder™</a> · By Landon</span>
+  <button class="act totop" id="toTop" type="button" title="Back to the top" aria-label="Back to the top">&uarr;</button></div>
 </footer>
 <script>
 (function () {
@@ -2935,7 +3121,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
 
   function summaryRow(c, r) {
     const key = c.name + '/' + r.folder, ai = r.ai;
-    const tr = el('tr', 'sumrow'), td = el('td'); td.colSpan = 2; tr.append(td);
+    const tr = el('tr', 'sumrow'), td = el('td'); td.colSpan = 3; tr.append(td);
     const body = el('div', 'md'); td.append(body);
     const cached = aiCache[key];
     const playUrl = r.playable ? '?ch=' + encodeURIComponent(c.name) + '&play=' + encodeURIComponent(r.folder) : null;
@@ -3133,11 +3319,6 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   $('#toTop').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   // ---- log out, and one-time notices
   $('#logoutBtn').onclick = async () => { try { await post('?logout=1', { op: 'this' }); } catch (e) {} location.reload(); };
-  $('#logoutAllBtn').onclick = async () => {
-    if (!confirm('End every login to this dashboard, on all devices and browsers (including this one)?')) return;
-    try { await post('?logout=1', { op: 'all' }); } catch (e) {}
-    location.reload();
-  };
   function renderNotices(data) {
     const box = $('#notices'); box.replaceChildren();
     // A newer version on GitHub (once a day), and the two halves of this installation at different versions.
@@ -3179,14 +3360,12 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     }
   }
 
-  /** The setup check: every item with how to fix it, and a cron line with a new REC_KEY made in this browser. */
-  function openSetup(data) {
+  /** The setup check (Settings › Setup check): every item with how to fix it, the access test and the cron line. */
+  let newRecKey = null;
+  function renderSetupPane(data) {
     const s = data.setup || { checks: [], paths: {} };
-    const ov = el('div', 'reader'); ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
-    const box = el('div', 'rbox'), head = el('div', 'rhead');
-    head.append(el('span', 'rtitle', 'Setup check · dashboard ' + ((data.version || {}).dashboard || '') + ', recorder ' + ((data.version || {}).recorder || '?')));
-    const x = el('button', 'act', '✕ Close'); head.append(x);
-    const body = el('div', 'rbody setup');
+    const body = el('div', 'panel setup');
+    body.append(el('h2', null, 'Setup check'), el('p', 'rec-sub', 'Dashboard ' + ((data.version || {}).dashboard || '') + ', recorder ' + ((data.version || {}).recorder || '?') + '. What works, what is missing, and what to do about it.'));
     s.checks.forEach(c => {
       const row = el('div', 'srow');
       row.append(el('span', 'sicon ' + (c.ok === true ? 'ok' : c.ok === false ? 'bad' : 'opt'), c.ok === true ? '✓' : c.ok === false ? '✗' : '–'));
@@ -3196,27 +3375,35 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     if (data.platforms_ready) {
       body.append(el('h3', null, 'Kick and YouTube Live'));
       body.append(el('p', 'rec-sub', 'Whether this server can reach Kick, YouTube Live (down to the video itself), Twitch viewer counts and the emote services.'));
-      const pt = el('div'); pt.id = 'platTest'; body.append(pt);
+      const pt = el('div'); body.append(pt);
       platBox = pt; renderPlatTest(data);
     }
     body.append(el('h3', null, 'The cron line'));
     body.append(el('p', 'rec-sub', 'One line, every minute (cPanel: Cron Jobs). Only needed when you set it up or move the recorder. ' + (s.paths.rec_key === 'ok' || s.paths.rec_key === 'weak'
       ? 'Your REC_KEY is set: keep using the same one, or stored tokens can\'t be read.' : 'The REC_KEY below is new and random, made in this browser: save it somewhere safe.')));
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', a = new Uint8Array(24); crypto.getRandomValues(a);
-    const key = [...a].map(n => chars[n % chars.length]).join('');
+    if (!newRecKey) { const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', a = new Uint8Array(24); crypto.getRandomValues(a); newRecKey = [...a].map(n => chars[n % chars.length]).join(''); }
     const keep = s.paths.rec_key === 'ok' || s.paths.rec_key === 'weak';   // already set: never suggest a new one (stored keys would be lost)
     if (s.paths.docker) body.append(el('p', 'rec-sub', 'This runs in Docker: there is no cron line - the container runs the recorder every minute. REC_KEY goes in docker/.env (see docker/README.md).'));
-    const line = '* * * * * REC_KEY=' + (keep ? '<your current REC_KEY>' : key) + ' ' + (s.paths.php || '/usr/local/bin/php') + ' -q ' + s.paths.record + ' >> ' + s.paths.log + ' 2>&1';
-    const pre = el('pre', 'cronline', line); body.append(pre);
+    const line = '* * * * * REC_KEY=' + (keep ? '<your current REC_KEY>' : newRecKey) + ' ' + (s.paths.php || '/usr/local/bin/php') + ' -q ' + s.paths.record + ' >> ' + s.paths.log + ' 2>&1';
+    body.append(el('pre', 'cronline', line));
     const cp = el('button', 'act', 'Copy'); cp.onclick = () => navigator.clipboard.writeText(line).then(() => { cp.textContent = 'Copied'; });
     body.append(cp);
-    box.append(head, body); ov.append(box);
-    const close = () => { ov.remove(); platBox = null; document.body.style.overflow = ''; document.removeEventListener('keydown', esc); };
-    const esc = e => { if (e.key === 'Escape') close(); };
-    x.onclick = close; ov.addEventListener('click', e => { if (e.target === ov) close(); });
-    document.addEventListener('keydown', esc); document.body.style.overflow = 'hidden'; document.body.append(ov); x.focus();
+    $('#setupPane').replaceChildren(body);
   }
-  $('#setupBtn').onclick = () => { if (lastData) openSetup(lastData); };
+  function openSetup() { location.hash = '#settings/setup'; }
+
+  /** Settings › Account: log out here or everywhere, the dashboard key. */
+  function renderAccountPane(data) {
+    const p = el('div', 'panel');
+    p.append(el('h2', null, 'Account and login'));
+    p.append(el('p', 'rec-sub', 'This browser stays logged in for the number of days set in the dashboard\'s config (COOKIE_DAYS). To change the key itself, delete secret/dashboard_key.txt and dashboard_key.hash; the next cron run makes a new one.'));
+    const row = el('div', 'acts left');
+    const lo = el('button', 'act', 'Log out in this browser'); lo.onclick = async () => { try { await post('?logout=1', { op: 'this' }); } catch (e) {} location.reload(); };
+    const la = el('button', 'act del', 'Log out everywhere');
+    la.onclick = async () => { if (!confirm('End every login to this dashboard, on all devices and browsers (including this one)?')) return; try { await post('?logout=1', { op: 'all' }); } catch (e) {} location.reload(); };
+    row.append(lo, la); p.append(row);
+    $('#accountPane').replaceChildren(p);
+  }
 
   // ---- Guides: the project's docs, read here (fetched from GitHub for this version, kept a day)
   /** Markdown of the docs as page elements (never as HTML): headings, lists, tables, code, links. */
@@ -3463,10 +3650,12 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     }
     strip.append(tile('Storage', mb(data.disk.recordings), data.disk.free != null ? mb(data.disk.free) + ' free on server' : (data.queues.convert ? data.queues.convert + ' conversion(s) queued' : '')));
 
-    const box = $('#channels'); box.replaceChildren();
-    if (!data.channels.length) { box.append(el('div', 'empty', 'No streamers yet - add one above.')); return; }
-    data.channels.forEach(c => {
-      const folded = !!foldState()[c.name];
+    renderViews(data, freshAlerts);
+  }
+
+  /** One streamer's parts (the switch, settings, live box, recordings, log), placed by the streamer page. */
+  function channelParts(c, data, now) {
+      const folded = false;
       const card = el('div', 'card' + (folded ? ' folded' : ''));
       const head = el('div', 'card-head');
       head.title = folded ? 'Click to unfold' : 'Click to fold';
@@ -3573,6 +3762,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
           n.append(ck);
         }
         card.append(n);
+        var nowEl = n;
       }
 
       const cols = el('div', 'cols');
@@ -3581,6 +3771,12 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       if (!c.recordings.length) recs.append(el('div', 'rec-sub', 'None yet.'));
       c.recordings.forEach(r => {
         const tr = el('tr'); const a = el('td'); const b = el('td', 'r');
+        // A small picture of the recording: the AI thumbnail, else a frame the recorder took, else a plain tile.
+        const th = el('td', 'rthumb');
+        const pic = r.extras && r.extras.thumbnail ? ['thumbnail.jpg', r.extras.thumbnail] : r.preview ? ['preview.jpg', r.preview] : null;
+        if (pic) { const im = el('img'); im.src = '?ch=' + encodeURIComponent(c.name) + '&file=' + encodeURIComponent(r.folder) + '&name=' + pic[0] + '&v=' + pic[1]; im.alt = ''; im.loading = 'lazy'; th.append(im); }
+        else th.append(el('span', 'nopic', r.text_only ? 'text' : r.status === 'recording' ? '● REC' : ''));
+        if (r.seconds) th.append(el('span', 'rlen', hms(r.seconds)));
         a.append(el('div', 'rec-title', r.title || r.folder));
         const sub = [r.started ? r.started.slice(0, 16) : r.folder, r.seconds ? dur(r.seconds) : null, Object.keys(r.files).filter(f => f !== 'chat.txt').join(', ') || 'no video', r.files['chat.txt'] ? 'chat' : null].filter(Boolean).join(' · ');
         a.append(el('div', 'rec-sub', sub));
@@ -3670,11 +3866,19 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
         if (r.busy) { del.disabled = true; del.title = "Can't delete now: " + r.busy; }
         else del.onclick = () => { pendingDelete = key; deleteError = null; pendingYt = null; render(lastData); };
         acts.append(del);
+        // Play and Text stay in sight; everything else goes in the ⋯ menu.
+        const rest = [...acts.children].filter(x => !(x.classList.contains('play') || x.textContent === 'Text'));
+        if (rest.length > 1) {
+          const dd = el('details', 'more'); const sm = el('summary', 'act', '⋯'); sm.title = 'More: ' + rest.map(x => x.textContent).join(', '); sm.setAttribute('aria-label', 'More actions');
+          const menu = el('div', 'menu'); rest.forEach(x => menu.append(x)); dd.append(sm, menu);
+          dd.open = openMenu === key; dd.addEventListener('toggle', () => { if (dd.open) openMenu = key; else if (openMenu === key) openMenu = null; });
+          acts.append(dd);
+        }
         b.append(acts);
-        tr.append(a, b); table.append(tr);
+        tr.append(th, a, b); table.append(tr);
         if (openSummary === key && r.ai && r.ai.has_text) table.append(summaryRow(c, r));
         if (pendingYt === key) {
-          const ctr = el('tr', 'confirm yt'); const td = el('td'); td.colSpan = 2;
+          const ctr = el('tr', 'confirm yt'); const td = el('td'); td.colSpan = 3;
           td.append(el('span', null, (r.youtube ? 'Already on YouTube (' + r.youtube.account + '). Upload "' : 'Upload "') + (r.title || r.folder) + '" to'));
           const sel = el('select');
           data.youtube_accounts.forEach(acc => { const o = el('option', null, acc.name + (acc.error ? ' (problem)' : '')); o.value = acc.name; sel.append(o); });
@@ -3690,7 +3894,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
           ctr.append(td); table.append(ctr);
         }
         if (pendingDelete === key) {
-          const ctr = el('tr', 'confirm'); const td = el('td'); td.colSpan = 2;
+          const ctr = el('tr', 'confirm'); const td = el('td'); td.colSpan = 3;
           const hasVideo = !r.text_only && Object.keys(r.files).some(f => f.startsWith('video'));
           td.append(el('span', null, hasVideo
             ? 'Delete "' + (r.title || r.folder) + '"? "Video only" frees the space and keeps chat, transcript and summary (still searchable). "Everything" removes the whole folder for good. '
@@ -3730,9 +3934,219 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       log.append(lh);
       const lg = el('div', 'log'); c.log.slice().reverse().forEach(l => lg.append(logLine(l))); log.append(lg);
       cols.append(recs, log); card.append(cols);
-      box.append(card);
-    });
+      return { card, head, sw, set, nowEl: typeof nowEl !== 'undefined' ? nowEl : null, recs, log };
   }
+
+  // ================================================================ pages (#home, #streamers, #s/<name>, #search, #alerts, #status, #settings/<pane>)
+  let route = { view: 'home', name: null, tab: 'recordings', pane: 'ai' }, openMenu = null, sFilter = 'all';
+  function parseRoute() {
+    const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')), [a, b, c] = h.split('/');
+    if (a === 's' && b) route = { view: 'streamer', name: b, tab: ['recordings', 'settings', 'log'].includes(c) ? c : 'recordings', pane: route.pane };
+    else if (a === 'settings') route = { view: 'settings', name: null, tab: route.tab, pane: ['ai', 'youtube', 'setup', 'account'].includes(b) ? b : 'ai' };
+    else route = { view: ['home', 'streamers', 'search', 'alerts', 'status'].includes(a) ? a : 'home', name: null, tab: 'recordings', pane: route.pane };
+  }
+  window.addEventListener('hashchange', () => { parseRoute(); openMenu = null; if (lastData) render(lastData); window.scrollTo(0, 0); });
+  parseRoute();
+  const PLAT_COLOR = { twitch: '#b3a6ff', kick: '#53fc18', youtube: '#ff6b6b' };
+  const shortName = c => (c.platform || {}).name || c.name;
+  /** A streamer's picture: the platform's profile picture when the recorder fetched it, else a coloured initial. */
+  function avatar(c, size) {
+    const a = el('span', 'avatar'); a.style.width = a.style.height = size + 'px'; a.style.fontSize = Math.round(size * 0.4) + 'px';
+    if (c.images && c.images.avatar) { const im = el('img'); im.src = '?chimg=' + encodeURIComponent(c.name) + '&v=' + c.images.v; im.alt = ''; a.append(im); }
+    else { a.textContent = shortName(c).slice(0, 1).toUpperCase(); a.style.background = PLAT_COLOR[(c.platform || {}).platform || 'twitch']; }
+    return a;
+  }
+  function banner(c, cls) {
+    const b = el('div', cls);
+    if (c.images && c.images.banner) { const im = el('img'); im.src = '?chimg=' + encodeURIComponent(c.name) + '&kind=banner&v=' + c.images.v; im.alt = ''; im.loading = 'lazy'; b.append(im); }
+    else b.classList.add('plain-' + ((c.platform || {}).platform || 'twitch'));
+    return b;
+  }
+  const badgeFor = c => !c.enabled ? (c.wrapping_up ? ['b-warn', 'Stopping…'] : ['b-off', 'Off']) : c.recording ? ['b-live', 'Recording'] : c.not_found ? ['b-warn', 'Not found'] : c.stale ? ['b-warn', 'No sign of life'] : ['b-idle', 'Waiting for stream'];
+
+  function renderViews(data, freshAlerts) {
+    document.querySelectorAll('.view').forEach(v => { v.hidden = v.dataset.view !== route.view; });
+    document.querySelectorAll('.mainnav a').forEach(a => a.classList.toggle('on', a.dataset.nav === (route.view === 'streamer' ? 'streamers' : route.view)));
+    const v = data.version || {};
+    $('#footVersion').textContent = 'Stream Recorder ' + (v.dashboard || '') + (v.update && v.update.newer ? ' · ' + v.update.latest + ' is out' : v.update ? ' · up to date' : '');
+    renderHome(data, freshAlerts);
+    if (route.view === 'streamers') renderStreamers(data);
+    if (route.view === 'streamer') renderStreamer(data);
+    if (route.view === 'status') renderStatus(data);
+    if (route.view === 'settings') renderSettings(data);
+  }
+
+  function renderHome(data, freshAlerts) {
+    const live = data.channels.filter(c => c.recording);
+    const hr = new Date().getHours();
+    $('#hello').textContent = hr < 6 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+    $('#helloSub').textContent = [live.length ? live.length + ' recording' : 'nothing live right now', freshAlerts ? freshAlerts + ' new alert' + (freshAlerts === 1 ? '' : 's') : null,
+      data.last_cron_age != null ? 'last cron run ' + ago(data.now - data.last_cron_age, data.now) : null].filter(Boolean).join(' · ');
+    const recCount = data.channels.reduce((n, c) => n + c.recording_count, 0);
+    const big = $('#bigTiles'); big.replaceChildren();
+    const tileLink = (href, cls, title, sub, icon) => { const a = el('a', 'bigtile ' + cls); a.href = href; a.append(svgIcon(icon), el('b', null, title), el('span', null, sub)); return a; };
+    big.append(tileLink('#streamers', 'main', 'Streamers & recordings', data.channels.length + ' streamer' + (data.channels.length === 1 ? '' : 's') + ' · ' + recCount + ' recording' + (recCount === 1 ? '' : 's') + ' · play, read, clip', 'play'),
+      tileLink('#streamers', '', 'Add a streamer', 'Type a name – Twitch, Kick or YouTube', 'plus'),
+      tileLink('#search', '', 'Search everything', 'Chat, spoken words, summaries, bookmarks', 'search'));
+    big.lastChild.addEventListener('click', () => setTimeout(() => { const q = $('#searchQ'); if (q) q.focus(); }, 50));
+    big.children[1].addEventListener('click', () => setTimeout(() => $('#addName').focus(), 50));
+    // Live now
+    const ln = $('#liveNow'); ln.replaceChildren();
+    const lb = el('div', 'panel'); const lh = el('div', 'panelhead'); lh.append(el('b', null, 'Live now')); const all = el('a', null, 'All streamers'); all.href = '#streamers'; lh.append(all); lb.append(lh);
+    if (!live.length) lb.append(el('p', 'muted', data.channels.some(c => c.enabled) ? 'Nobody is live. Recording starts by itself when they go live.' : 'No streamer is switched on.'));
+    live.forEach(c => {
+      const row = el('a', 'liverow'); row.href = '#s/' + encodeURIComponent(c.name);
+      const info = el('div', 'liveinfo');
+      const t = el('div', 'livename'); t.append(el('b', null, shortName(c)), el('span', 'livebadge', '● REC ' + dur(c.seconds)));
+      info.append(t, el('div', null, (c.title || '(no title)') + (c.game ? ' · ' + c.game : '')));
+      if (c.checkin && c.checkin.text) info.append(el('div', 'muted small', 'AI check-in ' + ago(c.checkin.at, data.now) + ': ' + c.checkin.text));
+      row.append(avatar(c, 52), info); lb.append(row);
+    });
+    ln.append(lb);
+    // A few recent alerts
+    const am = $('#alertsMini'); am.replaceChildren();
+    const ab = el('div', 'panel'); const ah = el('div', 'panelhead'); ah.append(el('b', null, 'Alerts' + (freshAlerts ? ' · ' + freshAlerts + ' new' : ''))); const al = el('a', null, 'All ' + data.alerts.length); al.href = '#alerts'; ah.append(al); ab.append(ah);
+    const ul = el('ul', 'minialerts');
+    data.alerts.slice(0, 4).forEach(a => { const li = el('li'); li.append(el('span', 'dot ' + a.level), el('span', null, a.subject.replace(/^\[Recorder\]\s*/, '')), el('span', 'muted small', ' ' + (a.time || '').slice(5, 16))); ul.append(li); });
+    if (!data.alerts.length) ab.append(el('p', 'muted', 'No alerts.')); else ab.append(ul);
+    am.append(ab);
+  }
+  function svgIcon(kind) {
+    const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', '26'); s.setAttribute('height', '26'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '1.8'); s.setAttribute('aria-hidden', 'true');
+    const paths = { play: ['M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M10 9l5 3-5 3z'], plus: ['M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18', 'M12 8v8M8 12h8'], search: ['M11 4a7 7 0 1 1 0 14a7 7 0 1 1 0-14', 'M20 20l-4-4'] }[kind] || [];
+    paths.forEach(d => { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); s.append(p); });
+    return s;
+  }
+
+  function renderStreamers(data) {
+    const counts = { all: data.channels.length, live: data.channels.filter(c => c.recording).length, off: data.channels.filter(c => !c.enabled).length };
+    ['twitch', 'kick', 'youtube'].forEach(p => { counts[p] = data.channels.filter(c => ((c.platform || {}).platform || 'twitch') === p).length; });
+    const f = $('#filters'); f.replaceChildren();
+    [['all', 'All'], ['live', 'Live'], ['twitch', 'Twitch'], ['kick', 'Kick'], ['youtube', 'YouTube'], ['off', 'Off']].forEach(([k, t]) => {
+      if (k !== 'all' && !counts[k]) return;
+      const b = el('button', 'fchip' + (sFilter === k ? ' on' : ''), t + ' ' + counts[k]); b.type = 'button';
+      b.onclick = () => { sFilter = k; renderStreamers(lastData); }; f.append(b);
+    });
+    const g = $('#sgrid'); g.replaceChildren();
+    data.channels.filter(c => sFilter === 'all' || (sFilter === 'live' ? c.recording : sFilter === 'off' ? !c.enabled : ((c.platform || {}).platform || 'twitch') === sFilter)).forEach(c => {
+      const card = el('a', 'scard'); card.href = '#s/' + encodeURIComponent(c.name);
+      const bn = banner(c, 'sbanner'); const plat = c.platform || { platform: 'twitch', label: 'Twitch' };
+      bn.append(el('span', 'splat plat-' + plat.platform, plat.label));
+      if (c.recording) bn.append(el('span', 'slive', '● REC ' + dur(c.seconds)));
+      card.append(bn);
+      const who = el('div', 'swho'); const nm = el('div'); const [bc, bt] = badgeFor(c);
+      nm.append(el('b', null, shortName(c)), el('div', 'muted small', c.recording ? (c.title || '') : bt));
+      who.append(avatar(c, 56), nm); card.append(who);
+      const last = c.recordings[0];
+      const st = el('div', 'sstats');
+      [['Recordings', String(c.recording_count)], ['Last stream', c.recording ? 'now' : last && last.started ? last.started.slice(0, 10) : '–'], ['Storage', mb(c.recordings.reduce((n, r) => n + (r.size || 0), 0))]]
+        .forEach(([k, v]) => { const d = el('div'); d.append(el('span', 'muted small', k), el('b', null, v)); st.append(d); });
+      card.append(st);
+      if (!c.enabled) card.classList.add('off');
+      g.append(card);
+    });
+    const add = el('button', 'scard add'); add.type = 'button'; add.append(svgIcon('plus'), el('span', null, 'Add a streamer'));
+    add.onclick = () => { $('#addName').focus(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    g.append(add);
+  }
+
+  function renderStreamer(data) {
+    const box = $('#streamerPage'); box.replaceChildren();
+    const c = data.channels.find(x => x.name === route.name);
+    if (!c) { box.append(el('p', 'muted', 'No streamer "' + route.name + '". '), Object.assign(el('a', null, 'All streamers'), { href: '#streamers' })); return; }
+    const parts = channelParts(c, data, data.now);
+    box.append(banner(c, 'pbanner'));
+    const hero = el('div', 'phero');
+    const txt = el('div', 'ptxt');
+    const back = el('a', 'small', '← All streamers'); back.href = '#streamers';
+    const plat = c.platform || { platform: 'twitch', label: 'Twitch' };
+    const h = el('h1'); h.append(el('span', null, shortName(c) + ' '), el('span', 'splat inline plat-' + plat.platform, plat.label));
+    const [bc, bt] = badgeFor(c);
+    const sub = el('div', 'muted'); sub.append(el('span', 'badge ' + bc, bt), ' ' + c.recording_count + ' recording' + (c.recording_count === 1 ? '' : 's') + ' · ' + mb(c.recordings.reduce((n, r) => n + (r.size || 0), 0)) + (c.youtube ? ' · uploads to YouTube "' + c.youtube + '"' : ''));
+    txt.append(back, h, sub);
+    const sw = el('div', 'pswitch'); sw.append(parts.sw, el('span', null, c.enabled ? 'Recording on' : 'Recording off'));
+    hero.append(avatar(c, 96), txt, sw); box.append(hero);
+    parts.card.querySelectorAll(':scope > .stopconfirm, :scope > .del-err').forEach(x => box.append(x));
+    if (parts.nowEl) box.append(parts.nowEl);
+    const tabs = el('nav', 'tabs'); tabs.setAttribute('aria-label', 'Streamer');
+    [['recordings', 'Recordings (' + c.recording_count + ')'], ['settings', 'Settings'], ['log', 'Log']].forEach(([k, t]) => {
+      const a = el('a', route.tab === k ? 'on' : null, t); a.href = '#s/' + encodeURIComponent(c.name) + '/' + k; tabs.append(a);
+    });
+    box.append(tabs);
+    const pane = el('div', 'tabpane');
+    if (route.tab === 'settings') { pane.append(parts.set); pane.classList.add('panel'); }
+    else if (route.tab === 'log') pane.append(parts.log);
+    else { const h3 = parts.recs.querySelector('h3'); if (h3) h3.remove(); pane.append(parts.recs); }
+    box.append(pane);
+  }
+
+  function renderStatus(data) {
+    const box = $('#statusPage'); box.replaceChildren();
+    const st = data.status;
+    box.append(el('h1', null, 'Status'));
+    if (!st) { box.append(el('p', 'muted', 'Upload home.php (2.1) next to record.php: the recorder then keeps the status every minute.')); return; }
+    const now = st.now || {}, ids = Object.keys(st.parts).filter(id => now[id]);
+    const bad = ids.filter(id => now[id][0] === 'bad'), warn = ids.filter(id => now[id][0] === 'warn');
+    const sum = el('div', 'sbanner-status ' + (bad.length ? 'bad' : warn.length ? 'warn' : 'ok'));
+    sum.append(el('span', 'sdot'), el('b', null, bad.length ? (bad.length === 1 ? st.parts[bad[0]] + ' needs attention' : bad.length + ' parts need attention')
+      : warn.length ? 'Mostly working · ' + warn.map(id => st.parts[id]).join(', ') + ' had a hiccup' : ids.length ? 'All systems working' : 'Collecting the first minutes…'),
+      el('span', 'muted small', st.at ? 'checked ' + ago(st.at, data.now) : ''));
+    box.append(sum);
+    const days = Object.keys(st.days || {}).sort();
+    const list = el('div', 'panel statuslist');
+    const N = 60, today = new Date();
+    ids.forEach(id => {
+      const row = el('div', 'srow2');
+      const top = el('div', 'srowtop'); const nm = el('span'); nm.append(el('b', null, st.parts[id]), el('span', 'muted small', ' · ' + now[id][1]));
+      top.append(nm, el('span', 'sstate ' + now[id][0], now[id][0] === 'ok' ? 'Working' : now[id][0] === 'warn' ? 'Hiccup' : 'Not working'));
+      const bars = el('div', 'sbars'); let ok = 0, tot = 0;
+      for (let i = N - 1; i >= 0; i--) {
+        const d = new Date(today); d.setDate(d.getDate() - i);
+        const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        const c = (st.days[key] || {})[id];
+        const b = el('span', 'sbar');
+        if (c) {
+          const t = c[0] + c[1] + c[2]; ok += c[0]; tot += t;
+          b.classList.add(c[2] > 5 ? 'bad' : c[1] + c[2] > 5 ? 'warn' : 'ok');
+          b.title = key + ': ' + (t ? (100 * c[0] / t).toFixed(1) : '0') + '% working' + (c[2] ? ' · ' + c[2] + ' min not working' : '') + (c[1] ? ' · ' + c[1] + ' min hiccups' : '');
+        } else b.title = key + ': no data';
+        bars.append(b);
+      }
+      const foot = el('div', 'srowfoot muted small'); foot.append(el('span', null, N + ' days ago'), el('span', null, tot ? (100 * ok / tot).toFixed(2) + '% working' : ''), el('span', null, 'today'));
+      row.append(top, bars, foot); list.append(row);
+    });
+    if (ids.length) box.append(list);
+    box.append(el('h2', null, 'Recent incidents'));
+    if (!st.incidents.length) box.append(el('p', 'muted', 'Nothing in the last 14 days.'));
+    st.incidents.forEach(i => {
+      const a = el('div', 'panel incident');
+      const t = el('b', null, i.subject.replace(/^\[Recorder\]\s*/, ''));
+      a.append(t, el('div', 'muted small', i.time.slice(0, 16) + ' · ' + (st.parts[i.part] || i.part) + (i.resolved ? ' · resolved' : ' · ongoing')));
+      if (i.resolved) a.classList.add('resolved');
+      box.append(a);
+    });
+    box.append(el('p', 'muted small', 'Made from what the recorder notes every minute, kept 60 days. Only you see this page.'));
+  }
+
+  function renderSettings(data) {
+    const nav = $('#setNav'); nav.replaceChildren(el('h1', null, 'Settings'));
+    [['ai', 'AI (Claude)'], ['youtube', 'YouTube moments'], ['setup', 'Setup check'], ['account', 'Account & login']].forEach(([k, t]) => {
+      const a = el('a', route.pane === k ? 'on' : null, t); a.href = '#settings/' + k; nav.append(a);
+    });
+    document.querySelectorAll('.setpane > [data-pane]').forEach(p => { p.hidden = p.dataset.pane !== route.pane; });
+    if (route.pane === 'setup') renderSetupPane(data); else platBox = null;
+    if (route.pane === 'account') renderAccountPane(data);
+    if (route.pane === 'youtube') {
+      const y = $('#ytAccounts'); y.replaceChildren();
+      const p = el('div', 'panel'); p.append(el('h2', null, 'YouTube accounts'));
+      if (!data.youtube_accounts.length) p.append(el('p', 'muted', 'None set up. Export an account from the PC uploader into secret/ (Guides › YouTube upload).'));
+      data.youtube_accounts.forEach(a => p.append(el('div', null, a.name + (a.error ? ' · ' + a.error : ' · works'))));
+      p.append(el('p', 'muted small', 'Which streamer uploads where: on each streamer\'s Settings tab.'));
+      y.append(p);
+    }
+  }
+  $('#footGuides').onclick = e => { e.preventDefault(); openGuides(); };
 
   async function load() {
     try {
@@ -3742,7 +4156,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
       const d = await r.json();
       lastData = d;
       const a = document.activeElement;
-      if (!(a && a.tagName === 'SELECT' && a.closest('#channels'))) render(d); // don't close a list someone is choosing from
+      if (!(a && a.tagName === 'SELECT' && a.closest('main'))) render(d); // don't close a list someone is choosing from
       $('#err').style.display = 'none';
     } catch (e) {
       $('#err').textContent = 'Could not refresh (' + e.message + '). Retrying…';
