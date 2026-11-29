@@ -51,7 +51,7 @@ It can also write an [AI summary](../docs/ai-summary.md) of the recording with C
 
 Writes an [AI summary](../docs/ai-summary.md) of a **YouTube video or past live stream**, a **Twitch VOD**, or a **recording folder** on your PC: headline, overview, timeline, highlights, the chat's mood and announcements, in English. It's saved as `ai_summary.md` in the folder; the times in it are positions in the video.
 
-1. **Python** 3.8 or newer (https://www.python.org/downloads/, tick **"Add python.exe to PATH"**). The first start installs what the tool needs (a few minutes, once): yt-dlp, faster-whisper, PyAV, Pillow and keyring.
+1. **Python** 3.11 or newer (https://www.python.org/downloads/, tick **"Add python.exe to PATH"**). The first start installs what the tool needs (a few minutes, once): yt-dlp, faster-whisper, PyAV, Pillow and keyring.
    - It then offers to install two free programs with Windows' own installer (winget), once:
      - **Deno:** yt-dlp needs it for most YouTube downloads.
      - **ffmpeg:** optional; it joins picture and sound into one video file.

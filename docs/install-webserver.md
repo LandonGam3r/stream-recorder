@@ -1,6 +1,6 @@
 # Install on a web server
 
-Works on ordinary shared hosting (cPanel, DirectAdmin, Plesk…) as well as on a VPS. You need PHP 8.0+ with `curl` and `openssl`, cron jobs, and PHP's `exec()` allowed.
+Works on ordinary shared hosting (cPanel, DirectAdmin, Plesk…) as well as on a VPS. You need PHP 8.3+ with `curl` and `openssl`, cron jobs, and PHP's `exec()` allowed.
 
 The examples use cPanel and the home folder `/home/you/`. Replace `you` with your account name (cPanel shows the home directory in the sidebar).
 
@@ -22,7 +22,7 @@ REC_KEY=YourLongPassphrase123 /usr/bin/php -q /home/you/twitch-recorder/record.p
 ```
 
 - **The PHP path matters.** On many hosts the plain `php` in cron is an old version.
-  - Use the full path of PHP 8, e.g. `/opt/alt/php83/usr/bin/php` (CloudLinux) or `/usr/local/bin/php`. Your host's documentation or support can tell you which.
+  - Use the full path of PHP 8.3 or newer, e.g. `/opt/alt/php83/usr/bin/php` (CloudLinux) or `/usr/local/bin/php`. Your host's documentation or support can tell you which.
   - If `cron_output.txt` shows `Parse error` or `unexpected '?'`, cron is using an old PHP.
 - **`REC_KEY`** is a passphrase of your choice (16+ letters and digits, no spaces, no `%`). It encrypts the optional Twitch and YouTube tokens. It lives only in the cron line, never in a file next to the tokens.
   - Keep a copy somewhere safe: if you change it, stored tokens have to be set up again.

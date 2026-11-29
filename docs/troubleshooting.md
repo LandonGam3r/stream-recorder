@@ -14,11 +14,13 @@ Start with the dashboard: the **Cron** chip, the **Alerts**, and each streamer's
 
 **A YouTube recording plays without sound (or the dashboard player stays black)**
 - Recordings made with the 2.1 test builds could store YouTube's HE-AAC sound without the description players need. Repair one in the cPanel Terminal, from the recorder folder: `php record.php --repair-sound <streamer folder>/<recording folder>` (for example `youtube-somechannel/2026-11-28_205509_abc`). Use the same PHP as in your cron line. The old file is kept as `video.before-repair.mp4`; delete it once the repaired one plays. It shows each step with the number of sound errors before and after. When a recording's sound changes kind halfway (for example two recording sessions of the same broadcast), the sound is re-encoded once as one AAC track; this takes a few minutes for a long recording.
+- **After an update (2.2 and later)** the first cron run updates the stored data and says so in the system log (dashboard → Status): `Updating the stored data from format 0 to 1 - backup in recordings/.backup-0-1`. To do it by hand: `php record.php --migrate`. If it ever fails, recording goes on with the data as it was, you get an alert, and the backup stays where it is.
+- **Is it Twitch, Kick or YouTube?** `php record.php --service-check` tests each service the whole way (for Twitch: a live stream down to a piece of video) and prints a table. *refused this server* means the service turns your server away (Kick's Cloudflare, YouTube's bot check); **broken** means it answers, but differently than the recorder expects, which needs a new version.
 - New recordings check their sound on the first piece and fix it themselves; the streamer's log says what it did.
 
 **Cron chip red / nothing happens**
 - Check `last_run.txt`. If it's empty or old, the cron job doesn't run: check the command, and that the path to `record.php` is right.
-- If `cron_output.txt` shows `Parse error` / `unexpected '?'`, cron uses an old PHP. Use the full path to PHP 8 in the cron line.
+- If `cron_output.txt` shows `Parse error` / `unexpected '?'`, cron uses an old PHP. Use the full path to PHP 8.3 or newer in the cron line. From 2.2, an older PHP stops with "Stream Recorder needs PHP 8.3 or newer" in `cron_output.txt`.
 - `PHP cURL extension is required`: enable `curl` for that PHP version.
 
 **Alert "Recorder cannot start recordings"**

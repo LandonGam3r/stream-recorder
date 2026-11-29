@@ -1,0 +1,53 @@
+name: service check
+
+# Weekly: do Twitch, Kick and YouTube still work the way the recorder expects? (docs/MAINTENANCE.md, "Monitoring")
+# The recorder uses unofficial ways in; when a service changes them, this opens an issue (one, kept up to date)
+# before users notice. GitHub's servers are often turned away by Kick and YouTube; that alone is not reported.
+on:
+  schedule:
+    - cron: '17 6 * * 1'   # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.3'
+          extensions: curl, openssl, mbstring
+      - name: yt-dlp (the newest, like on a real installation)
+        run: |
+          mkdir -p server/bin
+          curl -fsSL -o server/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
+          chmod 755 server/bin/yt-dlp
+      - name: Check the services
+        id: check
+        run: |
+          set +e
+          php server/record.php --service-check > report.md
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          cat report.md
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC: ${{ steps.check.outputs.rc }}
+        run: |
+          gh label create service-check --color d93f0b --description "Opened by the weekly service check" --force >/dev/null
+          open=$(gh issue list --label service-check --state open --json number --jq '.[0].number')
+          run="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ "$RC" != "0" ]; then
+            body=$(printf 'The weekly service check found a service that no longer answers the way the recorder expects.\n\n%s\n\n[Run](%s)\n' "$(cat report.md)" "$run")
+            if [ -n "$open" ]; then gh issue comment "$open" --body "$body"
+            else gh issue create --title "Service check: a platform changed" --label service-check --body "$body"; fi
+            exit 1
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body "$(printf 'Works again:\n\n%s\n\n[Run](%s)\n' "$(cat report.md)" "$run")"
+            gh issue close "$open"
+          fi

@@ -27,8 +27,15 @@ How Stream Recorder stays healthy as it gets older: what it depends on, how thos
 |---|---|---|
 | Chrome or Edge (current) | player download to PC, PC scan (speech recognition on the graphics card), built-in translation and AI | built-in AI needs Chrome/Edge 138+ |
 | Speech model and library (transformers.js, ONNX runtime) | PC scan | the server keeps a copy pinned by checksum |
-| Python 3.11+ with faster-whisper, PyAV, yt-dlp, keyring | `pc-tools/summarize` | yt-dlp: always latest |
-| Python with google-api-python-client | `pc-tools/youtube-uploader` | |
+| Python 3.11+ with faster-whisper, PyAV, Pillow, keyring, yt-dlp | `pc-tools/summarize` | pinned in `requirements.txt` (Dependabot proposes updates); yt-dlp: always latest |
+| Python 3.8+, nothing else | `pc-tools/youtube-uploader` | only Python's own modules |
+
+### For development (not in the release zip)
+
+| Tool | Used for | How it's kept current |
+|---|---|---|
+| GitHub Actions (`actions/checkout`, `shivammathur/setup-php`) | CI, the weekly service check, releases | pinned by commit; Dependabot, monthly |
+| **PHPStan** | static analysis in CI (`phpstan.neon`, level 2) | pinned release and SHA-256 in `.github/workflows/check.yml`: update both by hand twice a year (Dependabot can't see it). Raise the level a step when the code is clean at the next one |
 
 ### Outside services
 
@@ -63,17 +70,25 @@ End of security support, as published by the PHP and Python projects (checked No
 ## How the app updates itself
 
 - **Versions:** MAJOR.MINOR.PATCH. MAJOR = something you must act on (a removed setting, a raised minimum), MINOR = new features, PATCH = fixes. Recorder and dashboard carry the same version (`RECORDER_VERSION`, `DASHBOARD_VERSION`); CI fails if they differ.
-- **Getting it:** a GitHub release with a zip, its SHA-256 checksum in the release notes, and paste-ready release notes for users. The dashboard checks GitHub once a day and shows a notice when a newer release exists (`UPDATE_CHECK`); nothing about you is sent.
+- **Getting it:** a GitHub release with a zip, its SHA-256 checksum (in the notes and as a `.sha256` file), and paste-ready release notes for users. The dashboard checks GitHub once a day and shows a notice when a newer release exists (`UPDATE_CHECK`); nothing about you is sent.
 - **Installing:** upload the files of `server/` and `dashboard/` over the old ones. Safe while recording: the next cron run uses the new files. The dashboard warns when the two folders are at different versions.
 - **Settings:** new settings always get a default in `record.php` / the dashboard, so an old `config.php` keeps working. A removed or renamed setting is a MAJOR change and is listed in the release notes.
-- **Stored data:** the JSON files the recorder keeps (streamer list, recording state, meta, queues, settings) get a format version and ordered migration steps from 2.2. Each step runs once, can safely run twice, and is tested. Before migrating, the small settings files are backed up. Old formats stay readable for at least one MAJOR version.
+- **Stored data:** the JSON files the recorder keeps (streamer list, recording state, queues, settings) have one format number, in `recordings/.data-version` (from 2.2; no file = format 0, the 2.1 data). `server/migrate.php` lists the steps in order; the manager runs the missing ones on its first run after an update, before any recording starts (`php record.php --migrate` does it by hand). Each step runs once, can safely run twice, and has a test. Before migrating, the small settings and state files are copied to `recordings/.backup-<from>-<to>/` (the 3 newest are kept). Old formats stay readable for at least one MAJOR version.
+- **Adding a migration:** raise `DATA_VERSION`, add the step to `migration_steps()` with a test in `tests/test_migrate.php`, and put a copy of the previous release's data in `tests/fixtures/upgrade/<version>/` so `tests/upgrade_test.php` checks the way up from it.
 - **Deprecation:** announce in the release notes → warn in Setup check or the log → remove in the next MAJOR.
 
 ## Rolling back
 
 1. Upload the previous release's `server/` and `dashboard/` files.
-2. From 2.2: if the new version migrated stored data, restore the backup it made (`recordings/.backup-<version>/`), as listed in its release notes.
+2. From 2.2: if the new version migrated stored data (its log says "Updating the stored data from format …"), put the files from `recordings/.backup-<from>-<to>/` back in the same places and write the old format number in `recordings/.data-version`; the README in the backup folder says how. Without this, the older version keeps running, and Setup check says the data comes from a newer version.
 3. Recordings themselves (video, chat, text) are plain files and never change format; they are safe either way.
+
+## Releasing
+
+1. On the release branch: version in `server/record.php` and `dashboard/index.php`, `CHANGELOG.md`, `docs/story.md`; CI green.
+2. Merge into `main`, then tag: `git tag v2.2.0 && git push origin v2.2.0`.
+3. The release workflow checks that the tag, both version numbers and the changelog agree, builds `stream-recorder-<version>.zip` with `git archive` (`.gitattributes` leaves tests and CI files out), checks it holds nothing secret, adds the `.sha256` file and makes a **draft** release with that version's changelog.
+4. Read the draft on GitHub, add the upgrade notes users need, and press Publish.
 
 ## Monitoring: how you know something is wrong
 
@@ -84,7 +99,8 @@ End of security support, as published by the PHP and Python projects (checked No
 | "Cron stopped?" / *Recorder Not Running* (no cron run for 3 minutes) | header pill |
 | Per-streamer log (`recordings/<streamer>/recorder.log`) and `conversion.log` per recording | dashboard → streamer → Log |
 | Setup check (versions, ffmpeg, yt-dlp + Python, keys, HTTPS) | Settings → Setup check |
-| CI failing on a push, the weekly service check opening an issue (from 2.2) | GitHub |
+| CI failing on a push (tests on PHP 8.3, 8.4 and 8.5, PHPStan, the upgrade test) | GitHub → Actions |
+| The weekly service check (`php record.php --service-check`, Mondays) opening or updating an issue labelled `service-check`; it closes it when everything works again | GitHub → Issues |
 | A host's security or resource warning by email | your inbox: check processes with `ps -u <user> -o pid,etime,args` |
 
 ## Maintenance rhythm

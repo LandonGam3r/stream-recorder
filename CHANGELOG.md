@@ -2,6 +2,24 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.2.0] - 2026-11-29
+
+Built to last: updates that look after your data, and checks that notice when something changes. **Needs PHP 8.3 or newer** (it was 8.0): look at Settings → Setup check → *Cron PHP* before updating. Updating from 2.1: upload both folders; `server/migrate.php` is new.
+
+### Changed
+- **PHP 8.3 or newer** for the recorder and the dashboard. PHP 8.0 to 8.2 no longer get security fixes (8.2's end in December 2026). An older cron PHP now stops with a clear message in `cron_output.txt`, and Setup check names the PHP to use ([MAINTENANCE.md](docs/MAINTENANCE.md#support-matrix)).
+- The **PC summary tool** needs Python 3.11 or newer, and installs fixed, tested versions of its packages (yt-dlp stays the newest, because it follows YouTube's and Twitch's changes).
+
+### Added
+- **Your data updates itself safely.** What the recorder stores (streamer list, state, queues, settings) has a format number now. After an update, the first cron run backs it up to `recordings/.backup-<from>-<to>/` and brings it up to date, before any recording starts. If that ever goes wrong, recording goes on with the data as it was and you get an alert. Setup check shows the format; `php record.php --migrate` does it by hand ([MAINTENANCE.md](docs/MAINTENANCE.md#how-the-app-updates-itself), [rolling back](docs/MAINTENANCE.md#rolling-back)).
+- `php record.php --service-check`: tests Twitch (a live stream down to a piece of video), Kick, YouTube, viewer counts and emotes from your server, and tells *refused this server* apart from **broken** ([troubleshooting](docs/troubleshooting.md)).
+- Release zips come with a **SHA-256 checksum** (in the notes and as a `.sha256` file), so you can check a download before installing.
+- For the project: plan, requirements and design documents with decision records ([docs/](docs/01-plan.md)), a maintenance guide, tests on PHP 8.3, 8.4 and 8.5, static analysis (PHPStan), an upgrade test from 2.1's data, Dependabot, and a weekly check against the real services that opens an issue when one changes.
+
+### Fixed
+- Twitch playlists with a relative address for the chosen quality are now followed (Twitch gives full addresses today).
+- Small cleanups found by static analysis (no change in behaviour).
+
 ## [2.1.0] - 2026-11-29
 
 A new look: the dashboard is now made of pages, with a status page and pictures of your streamers. Updating from 2.0: upload both folders; `server/home.php` is new.

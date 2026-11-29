@@ -1,0 +1,3 @@
+#META {"channel":"SomeStreamer","video_start":"2026-11-20 20:00:01.000","timeline":[[0,"2026-11-20 20:00:01.000"]]}
+[2026-11-20 20:05:00] alice: the reactor is flooding
+[2026-11-20 20:06:00] bob: fix the pump

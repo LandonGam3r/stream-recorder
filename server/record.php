@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.1.0'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.2.0'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -86,6 +86,12 @@ if (@filesize(__DIR__ . '/last_run.txt') > 100000) {
     @file_put_contents(__DIR__ . '/last_run.txt', '');
 }
 
+// Minimum PHP (docs/MAINTENANCE.md): older versions get no security fixes and are not tested.
+if (PHP_VERSION_ID < 80300) {
+    fwrite(STDERR, 'Stream Recorder needs PHP 8.3 or newer; this cron job runs PHP ' . PHP_VERSION . ".\nPut the path of a newer PHP in the cron line, for example /opt/cpanel/ea-php83/root/usr/bin/php or /opt/alt/php83/usr/bin/php.\n");
+    exit(1);
+}
+
 if (!function_exists('curl_init')) {
     exit("PHP cURL extension is required.\n");
 }
@@ -101,6 +107,7 @@ if (is_file(__DIR__ . '/scan.php')) require_once __DIR__ . '/scan.php';     // P
 if (is_file(__DIR__ . '/summary.php')) require_once __DIR__ . '/summary.php'; // AI summary of a stream
 if (is_file(__DIR__ . '/summary.php') && is_file(__DIR__ . '/ai.php')) require_once __DIR__ . '/ai.php'; // chapters, thumbnails, clips, ask, check-ins, digest
 if (is_file(__DIR__ . '/home.php')) require_once __DIR__ . '/home.php';   // status page, streamer pictures, recording previews
+if (is_file(__DIR__ . '/migrate.php')) require_once __DIR__ . '/migrate.php';   // data format version and migrations
 const IO_SAMPLE_INTERVAL = 5; // seconds between IO measurements for the dashboard graph
 
 $argvList = $argv ?? ($_SERVER['argv'] ?? []);
@@ -120,6 +127,26 @@ if (!file_exists(RECORDINGS_DIR . '/.htaccess')) {
 if ($arg1 === '--io-sampler') {
     io_sampler_main();
     exit(0);
+}
+if ($arg1 === '--service-check') {
+    // php record.php --service-check: do Twitch, Kick and YouTube still work the way the recorder expects?
+    // Prints a short report (Markdown); exit 1 when a service answers but no longer the expected way (docs/MAINTENANCE.md,
+    // "Monitoring": run weekly by .github/workflows/service-check.yml). A server that is turned away is not counted as broken.
+    $rows = service_check();
+    $broken = array_filter($rows, function ($r) { return $r['ok'] === false && empty($r['refused']); });
+    echo "| Service | Result | Details |\n|---|---|---|\n";
+    foreach ($rows as $name => $r) {
+        $res = $r['ok'] === true ? 'works' : ($r['ok'] === null ? 'not tested' : (!empty($r['refused']) ? 'refused this server' : '**broken**'));
+        echo "| $name | $res | " . str_replace(["\n", '|'], [' ', '/'], $r['detail']) . " |\n";
+    }
+    echo "\nStream Recorder " . RECORDER_VERSION . ', ' . date('Y-m-d H:i T') . ($broken ? ', ' . count($broken) . ' broken' : ', nothing broken') . "\n";
+    exit($broken ? 1 : 0);
+}
+if ($arg1 === '--migrate') {
+    // php record.php --migrate: bring the stored data up to this version's format now (the manager also does it on its next run).
+    $r = function_exists('migrate_data') ? migrate_data() : 'no migrate.php';
+    echo 'Stored data: ' . ['current' => 'already up to date', 'migrated' => 'updated to format ' . data_version(), 'newer' => 'from a newer version - left alone'][$r] ?? $r, "\n";
+    exit(strpos($r, 'failed') === 0 ? 1 : 0);
 }
 if ($arg1 === '--repair-sound') {
     // php record.php --repair-sound <streamer>/<recording folder>: gives the sound frames of a YouTube recording made by
@@ -835,7 +862,8 @@ exit(0);
 
 function logmsg(string $msg): void
 {
-    $f = $GLOBALS['logFile'];
+    $f = $GLOBALS['logFile'] ?? '';
+    if ($f === '') { @mkdir(RECORDINGS_DIR, 0755, true); $f = RECORDINGS_DIR . '/.system.log'; }   // before a run has chosen its log
     // Rotation: past LOG_MAX_MB the log becomes recorder.log.1 (one old copy kept) and a new one starts.
     static $checked = [];
     if (LOG_MAX_MB > 0 && (($checked[$f] ?? 0) + 60 < time())) {
@@ -1137,6 +1165,40 @@ function want_twitch_auth(): bool
  * is valid, so the relay asks Twitch for a new one only when needed (like a viewer
  * who keeps watching), instead of once per cron run. $fresh = always ask Twitch.
  */
+/** The whole way for Twitch (the biggest live stream now): stream info, playback token, playlist, one piece of video; then the platform test. */
+function service_check(): array
+{
+    $tmp = sys_get_temp_dir() . '/sr-service-check-' . getmypid();
+    @mkdir($tmp, 0700, true);
+    $GLOBALS['stateFile'] = "$tmp/state.json";
+    $GLOBALS['logFile'] = "$tmp/check.log";
+    $rows = [];
+    $code = 0;
+    $d = gql('{ streams(first: 1) { edges { node { broadcaster { login } } } } }', [], false, $code);
+    $login = (string)($d['streams']['edges'][0]['node']['broadcaster']['login'] ?? '');
+    if ($login === '') {
+        $rows['twitch'] = ['ok' => false, 'refused' => in_array($code, [403, 429], true), 'detail' => 'Twitch did not name a live stream (' . ($code ? "HTTP $code" : 'no connection') . ').'];
+    } else {
+        $info = get_stream_info($login);
+        $chosen = '';
+        $pl = is_array($info) && is_array($info['stream'] ?? null) ? get_media_playlist_url($login, $chosen, true) : null;
+        $c2 = 0;
+        $media = $pl ? http_request($pl, null, ['User-Agent: ' . USER_AGENT], 15, $c2) : null;
+        $seg = null;
+        foreach (preg_split('/\r?\n/', (string)$media) as $l) { $l = trim($l); if ($l !== '' && $l[0] !== '#') $seg = hls_abs_url($l, (string)$pl); }
+        $c3 = 0;
+        $data = $seg ? http_request($seg, null, ['User-Agent: ' . USER_AGENT], 20, $c3) : null;
+        if (!is_array($info) || !is_array($info['stream'] ?? null)) $rows['twitch'] = ['ok' => false, 'detail' => "Twitch named $login as live, but its stream information did not come back the expected way."];
+        elseif (!$pl) $rows['twitch'] = ['ok' => false, 'detail' => "No playback token or playlist for $login (the access token or usher request changed?)."];
+        elseif ($data === null || $c3 !== 200 || strlen($data) < 1000) $rows['twitch'] = ['ok' => false, 'detail' => "Playlist for $login, but no video piece (HTTP " . ($c3 ?: $c2) . ').'];
+        else $rows['twitch'] = ['ok' => true, 'detail' => "The whole way to the video works (tested on $login, quality $chosen)."];
+    }
+    if (function_exists('platform_access_test')) $rows += platform_access_test();
+    foreach (glob("$tmp/{,.}*", GLOB_BRACE) ?: [] as $f) if (is_file($f)) @unlink($f);
+    @rmdir($tmp);
+    return $rows;
+}
+
 function get_media_playlist_url(string $login, string &$chosen = '', bool $fresh = false): ?string
 {
     $P = platform_parse($login);
@@ -1205,9 +1267,11 @@ function get_media_playlist_url(string $login, string &$chosen = '', bool $fresh
         'p'                          => random_int(100000, 999999),
     ]);
     $code = 0;
-    $master = http_get(twitch_url("https://usher.ttvnw.net/api/channel/hls/$login.m3u8?$q"), 10, $code);
+    $masterUrl = twitch_url("https://usher.ttvnw.net/api/channel/hls/$login.m3u8?$q");
+    $master = http_get($masterUrl, 10, $code);
     if ($master === null || $code !== 200) return null;
     $url = pick_variant($master, $chosen);
+    if ($url) $url = hls_abs_url($url, $masterUrl);   // Twitch gives full addresses; a relative one would be from its playlist folder
     if ($url) {
         file_put_contents($cacheFile, json_encode([
             'url' => $url, 'quality' => $chosen, 'adStatus' => $GLOBALS['adStatus'], 'auth' => want_twitch_auth(),
@@ -2207,7 +2271,7 @@ function parse_progress(string $f): array
     $txt = (string)@file_get_contents($f);
     $time = preg_match_all('/out_time=(\d+:\d\d:\d\d)/', $txt, $m) ? end($m[1]) : '';
     $secs = 0;
-    if ($time !== '') { [$h, $mi, $se] = explode(':', $time); $secs = $h * 3600 + $mi * 60 + (int)$se; }
+    if ($time !== '') { [$h, $mi, $se] = explode(':', $time); $secs = (int)$h * 3600 + (int)$mi * 60 + (int)$se; }
     return ['time' => $time, 'seconds' => $secs, 'mtime' => (int)@filemtime($f)];
 }
 
@@ -2618,7 +2682,7 @@ function upload_step(string $dir, array &$j, float $deadline): string
         file_put_contents($st, json_encode($s));
         return 'paused';
     };
-    $fail = function (string $why) use (&$j, $dir, $acct) {
+    $fail = function (string $why) use ($dir, $acct) {
         logmsg("YouTube upload FAILED: $why");
         alert("YouTube upload failed: " . basename($dir), "Uploading to account '$acct' failed and was stopped:\n\n$why\n\nThe recording is still on the server.\n");
         return 'failed';
@@ -2999,6 +3063,7 @@ function run_manager(): void
             'gd' => function_exists('imagettftext'), 'font' => function_exists('ai_font') && ai_font() !== null],
         'gap_repair' => GAP_REPAIR, 'secrets_unreadable' => secrets_unreadable($rk), 'ytdlp' => function_exists('find_ytdlp') ? find_ytdlp() : null,
         'ytdlp_kind' => function_exists('ytdlp_kind') && find_ytdlp() ? ytdlp_kind() : null, 'ytdlp_off' => !YTDLP,
+        'data_version' => function_exists('data_version') ? data_version() : null, 'data_version_code' => defined('DATA_VERSION') ? DATA_VERSION : null,
         'ytdlp_python' => function_exists('ytdlp_kind') && find_ytdlp() && ytdlp_kind() === 'python' ? ytdlp_python() : null]));
     if (!exec_available()) {
         $st = load_state();
@@ -3008,6 +3073,8 @@ function run_manager(): void
         }
         return;
     }
+    // Stored data in an older format (after an update): back it up and bring it up to date before any run starts.
+    if (function_exists('migrate_data')) migrate_data();
     if (!file_exists(CHANNELS_FILE)) {
         channels_update(function (array &$l) {}); // empty list; add streamers on the dashboard
         logmsg('Created channels.json - add streamers on the dashboard');

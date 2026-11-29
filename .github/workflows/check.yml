@@ -27,24 +27,50 @@ jobs:
           fi
           exit $bad
 
-  syntax:
+  tests:
+    # Every supported PHP (docs/MAINTENANCE.md, support matrix).
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5']
+    name: tests (PHP ${{ matrix.php }})
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, openssl, mbstring
+      - name: PHP syntax
+        run: for f in server/*.php dashboard/*.php; do php -l "$f"; done
+      - name: Automated tests (server)
+        run: php tests/run.php
+      - name: Dashboard over HTTP (login, tokens, other sites, odd names)
+        run: php tests/http_test.php
+      - name: Upgrade from the previous releases' data (tests/fixtures/upgrade)
+        run: php tests/upgrade_test.php
+
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
-          php-version: '8.0'
-      - name: PHP syntax (8.0, the minimum)
-        run: for f in server/*.php dashboard/*.php; do php -l "$f"; done
+          php-version: '8.3'
       - name: Recorder and dashboard have the same version
         run: |
           r=$(grep -oP "const RECORDER_VERSION = '\K[0-9.]+" server/record.php)
           d=$(grep -oP "const DASHBOARD_VERSION = '\K[0-9.]+" dashboard/index.php)
           echo "record.php $r, dashboard $d"; test -n "$r" && test "$r" = "$d"
-      - name: Automated tests (server)
-        run: php tests/run.php
-      - name: Dashboard over HTTP (login, tokens, other sites, odd names)
-        run: php tests/http_test.php
+      - name: PHPStan (static analysis, phpstan.neon)
+        env:
+          # A fixed release, checked against its SHA-256 (update both together; see docs/MAINTENANCE.md).
+          PHPSTAN_VERSION: 2.3.7
+          PHPSTAN_SHA256: 87fa9aa451bb9b61d7c65d40ec7d14d5bab67e3ad74ce75a09b3140d6f22631a
+        run: |
+          git clone -q --depth 1 --branch "$PHPSTAN_VERSION" https://github.com/phpstan/phpstan.git /tmp/phpstan
+          echo "$PHPSTAN_SHA256  /tmp/phpstan/phpstan.phar" | sha256sum -c -
+          php -d memory_limit=2G /tmp/phpstan/phpstan.phar analyse -c phpstan.neon --no-progress
       - name: Automated tests (PC summary tool)
         run: python3 -m unittest discover -s tests -p "test_*.py"
       - name: JavaScript syntax
