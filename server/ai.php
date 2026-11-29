@@ -443,7 +443,7 @@ function facecam_find(string $ff, string $chanDir, string $dir, ?float $at): voi
     $at = $at ?? ($len > 120 ? $len * 0.3 : 30);
     $img = "$chanDir/.facecam.jpg";
     @exec(escapeshellarg($ff) . ' -v error -y -ss ' . sprintf('%.1f', $at) . ' -i ' . escapeshellarg("$dir/video.mp4") . ' -frames:v 1 -vf scale=1280:-2 -q:v 4 ' . escapeshellarg("$img.tmp.jpg") . ' 2>&1', $o, $rc);
-    if (($rc ?? 1) !== 0 || !is_file("$img.tmp.jpg")) { logmsg('Face cam: could not take a picture from ' . basename($dir)); return; }
+    if ($rc !== 0 || !is_file("$img.tmp.jpg")) { logmsg('Face cam: could not take a picture from ' . basename($dir)); return; }
     rename("$img.tmp.jpg", $img);
     $info = ['box' => null, 'by' => 'claude', 'at' => time(), 'from' => basename($dir)];
     if (summary_api_key() === null) { $info['note'] = 'no Claude key: draw the box yourself'; file_put_contents("$chanDir/.facecam.json", json_encode($info)); return; }
@@ -481,7 +481,7 @@ function ai_message(array $params, int $timeout = 120): array
         if (!in_array($code, [0, 429, 500, 502, 503, 529], true)) return [null, [], $msg];
         sleep(3 * $try);
     }
-    return [null, [], $msg ?? 'no answer'];
+    return [null, [], $msg];
 }
 
 /** Is there quick AI work (asks, check-ins, digest)? The manager then starts "record.php --ai". */

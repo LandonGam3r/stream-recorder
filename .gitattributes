@@ -2,3 +2,8 @@
 *.sh text eol=lf
 *.php text eol=lf
 *.png binary
+
+# Left out of the release zip (git archive; .github/workflows/release.yml): only for development.
+/tests export-ignore
+/.github export-ignore
+/phpstan.neon export-ignore

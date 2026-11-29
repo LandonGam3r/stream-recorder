@@ -668,6 +668,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     $j = json_decode(implode("\n", $out), true);
     $url = '';
     $bestH = -1;
+    $q = '';
     $audio = '';
     $bestA = -1.0;
     $cap = defined('QUALITY') && preg_match('/^(\d{3,4})p/', (string)QUALITY, $qm) ? (int)$qm[1] : 0;   // e.g. 480p30: at most 480 lines
@@ -703,7 +704,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
         @file_put_contents($cache, json_encode($c));
         return null;
     }
-    $GLOBALS['ytdlpQuality'] = $q ?? '';
+    $GLOBALS['ytdlpQuality'] = $q;
     // Which qualities YouTube offered (as HLS, the kind the recorder can record): shows why a stream is recorded at what it is.
     $offered = [];
     foreach ((array)($j['formats'] ?? []) as $f) {
@@ -750,7 +751,7 @@ function platform_access_test(): array
     if ($k && !empty($k['exists']) && isset($k['chatroom'])) {
         $rows['kick'] = ['ok' => true, 'detail' => 'Kick answers this server (channel information and chat room).'];
     } elseif ($code === 403 || $code === 429 || $code === 503) {
-        $rows['kick'] = ['ok' => false, 'detail' => "Kick refuses this server (HTTP $code, probably Cloudflare's bot protection). Recording Kick from your own computer (start-local.sh) usually works."];
+        $rows['kick'] = ['ok' => false, 'refused' => true, 'detail' => "Kick refuses this server (HTTP $code, probably Cloudflare's bot protection). Recording Kick from your own computer (start-local.sh) usually works."];
     } else {
         $rows['kick'] = ['ok' => false, 'detail' => 'Kick did not answer as expected (' . ($code ? "HTTP $code" : 'no connection') . ').'];
     }
@@ -776,7 +777,7 @@ function platform_access_test(): array
     if ($y === null) {
         $rows['youtube'] = ['ok' => null, 'detail' => 'YouTube answers, but none of the test channels showed a live video (' . implode('; ', $seen) . '), so the video itself could not be tested. Try again later.'];
     } elseif (!empty($y['blocked'])) {
-        $rows['youtube'] = ['ok' => false, 'detail' => 'YouTube asks this server to sign in ("confirm you\'re not a bot"): it treats data-centre servers that way. Recording YouTube Live from here won\'t work; the PC summary tool can still use the finished video.'];
+        $rows['youtube'] = ['ok' => false, 'refused' => true, 'detail' => 'YouTube asks this server to sign in ("confirm you\'re not a bot"): it treats data-centre servers that way. Recording YouTube Live from here won\'t work; the PC summary tool can still use the finished video.'];
     } else {
         // The whole way: playlist, then one real piece of video (YouTube often refuses only the video).
         $via = 'the page';

@@ -1,0 +1,33 @@
+# Dependabot: proposes updates of what Stream Recorder uses, as pull requests (docs/MAINTENANCE.md, "Updates").
+# Each pull request runs the full check workflow; merge when it is green, or close it with a note why not.
+version: 2
+updates:
+  # The pinned GitHub Actions in .github/workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: ci
+
+  # The PC summary tool's Python packages (yt-dlp is unpinned on purpose and always installs the newest).
+  - package-ecosystem: pip
+    directory: /pc-tools/summarize
+    schedule:
+      interval: monthly
+    groups:
+      pc-summary-tool:
+        patterns: ['*']
+    commit-message:
+      prefix: pc-tools
+
+  # The Docker image's base (PHP version and Debian release).
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: docker

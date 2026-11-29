@@ -23,7 +23,7 @@ Two ways to summarise:
 Speech: YouTube's captions when there are any, otherwise recognised on this PC with faster-whisper
 (a graphics card with CUDA makes it much faster; on the processor it takes a while for long streams).
 
-Needs Python 3.8+ and: py -m pip install -r requirements.txt   (Summarize.bat does this for you)
+Needs Python 3.11+ and: py -m pip install -r requirements.txt   (Summarize.bat does this for you)
 Only use it for videos you're allowed to download (your own, or with permission): see YouTube's terms.
 """
 from __future__ import annotations
@@ -41,6 +41,9 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+if sys.version_info < (3, 11):
+    sys.exit(f"This tool needs Python 3.11 or newer (this is {sys.version.split()[0]}). Get it from https://www.python.org/downloads/")
 
 # The speech model comes from Hugging Face; its warnings (symlinks on Windows, no login) aren't useful here.
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")

@@ -26,7 +26,7 @@ foreach ([
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
-const DASHBOARD_VERSION = '2.1.0';
+const DASHBOARD_VERSION = '2.2.0';
 
 /** Before the first cron run: the cron line to add and what the web server already has. No secrets in it. */
 function first_setup_page(): void
@@ -45,10 +45,10 @@ function first_setup_page(): void
         . '<pre id="line">* * * * * REC_KEY=<span id="k">…</span> /usr/local/bin/php -q ' . $e($rec) . ' &gt;&gt; ' . $e($log) . ' 2&gt;&amp;1</pre>'
         . '<p><button id="copy" type="button">Copy</button> <span class="muted" id="cm"></span></p>'
         . '<ul><li><b>REC_KEY</b> above is a new random passphrase made in your browser (the server never saw it). It encrypts your Twitch, YouTube and Claude keys. <b>Save it somewhere safe</b> and keep the same one: with another one, stored keys can\'t be read.</li>'
-        . '<li><b>/usr/local/bin/php</b>: the PHP 8 command on your host. cPanel hosts usually have this; others: <code>/usr/bin/php</code> or <code>/opt/cpanel/ea-php83/root/usr/bin/php</code>. The dashboard\'s setup check later shows which one the cron job really used.</li>'
+        . '<li><b>/usr/local/bin/php</b>: the PHP 8.3 (or newer) command on your host. cPanel hosts usually have this; others: <code>/usr/bin/php</code> or <code>/opt/cpanel/ea-php83/root/usr/bin/php</code>. The dashboard\'s setup check later shows which one the cron job really used.</li>'
         . '<li>Within a minute after saving the cron job, reload this page: it asks for the dashboard key, which is in <code>' . $e(REC_DIR . '/secret/dashboard_key.txt') . '</code> (open it with the cPanel File Manager).</li></ul>'
         . '<h2>What this web server has</h2><ul>'
-        . '<li>' . $ok(PHP_VERSION_ID >= 80000) . ' PHP ' . $e(PHP_VERSION) . ' (8.0 or newer needed)</li>'
+        . '<li>' . $ok(PHP_VERSION_ID >= 80300) . ' PHP ' . $e(PHP_VERSION) . ' (8.3 or newer needed)</li>'
         . '<li>' . $ok(extension_loaded('curl')) . ' curl &nbsp; ' . $ok(extension_loaded('openssl')) . ' openssl &nbsp; ' . $ok(extension_loaded('mbstring')) . ' mbstring</li>'
         . '<li>' . $ok(!recorder_in_webroot()) . ' Recorder folder <code>' . $e(REC_DIR) . '</code>' . (recorder_in_webroot() ? ' is inside the website folder - move it next to public_html, not inside.' : ' is outside the website folder.') . '</li>'
         . '<li>' . $ok(is_writable(REC_DIR)) . ' The recorder folder is writable</li>'
@@ -119,7 +119,7 @@ define('FAVICON', (function () {
     return 'data:' . $mime . ';base64,' . base64_encode((string)file_get_contents($f));
 })());
 
-function not_found(): void
+function not_found(): never
 {
     http_response_code(404);
     echo '<!DOCTYPE html><title>404 Not Found</title><h1>Not Found</h1>';
@@ -574,16 +574,17 @@ function setup_checks(): array
     $cronAge = is_file(REC_DIR . '/last_run.txt') ? time() - filemtime(REC_DIR . '/last_run.txt') : null;
     $fresh = $st && time() - (int)($st['updated'] ?? 0) < 600;
     $c = [];
-    $c[] = ['id' => 'php', 'ok' => PHP_VERSION_ID >= 80000 && extension_loaded('curl') && extension_loaded('openssl'), 'title' => 'Web PHP ' . PHP_VERSION,
-        'detail' => PHP_VERSION_ID < 80000 ? 'PHP 8.0 or newer is needed for the dashboard.' : (!extension_loaded('curl') ? 'The curl extension is missing.' : 'with curl and openssl')];
+    $c[] = ['id' => 'php', 'ok' => PHP_VERSION_ID >= 80300 && extension_loaded('curl') && extension_loaded('openssl'), 'title' => 'Web PHP ' . PHP_VERSION,
+        'detail' => PHP_VERSION_ID < 80300 ? 'PHP 8.3 or newer is needed for the dashboard (choose it in cPanel under "Select PHP Version" or "MultiPHP Manager").' : (!extension_loaded('curl') ? 'The curl extension is missing.' : 'with curl and openssl')];
     $c[] = ['id' => 'folder', 'ok' => !recorder_in_webroot(), 'title' => 'Recorder folder', 'detail' => REC_DIR
         . (recorder_in_webroot() ? ' - this is inside the website folder, so it may be reachable from the internet. Move it next to (not inside) public_html.' : ' - outside the website folder, good.')];
     $c[] = ['id' => 'cron', 'ok' => $cronAge !== null && $cronAge < 180, 'title' => 'Cron job',
         'detail' => $cronAge === null ? 'The recorder has never run. Add the cron line below (in cPanel: Cron Jobs, "Once per minute").'
             : ($cronAge < 180 ? 'runs every minute (last run ' . $cronAge . ' s ago).' : 'last run ' . round($cronAge / 60) . ' minutes ago - is the cron line still there?')];
     if ($fresh) {
-        $c[] = ['id' => 'cronphp', 'ok' => version_compare((string)($st['php'] ?? '0'), '8.0', '>=') && !empty($st['ext']['curl']), 'title' => 'Cron PHP ' . ($st['php'] ?? '?'),
-            'detail' => version_compare((string)($st['php'] ?? '0'), '8.0', '>=') ? (string)($st['php_binary'] ?? '') : 'The cron job uses an old PHP: put the path of PHP 8 in the cron line (cPanel hosts often have /usr/local/bin/php or /opt/cpanel/ea-php83/root/usr/bin/php).'];
+        $pv = (string)($st['php'] ?? '0');
+        $c[] = ['id' => 'cronphp', 'ok' => version_compare($pv, '8.3', '>=') && !empty($st['ext']['curl']), 'title' => 'Cron PHP ' . ($st['php'] ?? '?'),
+            'detail' => version_compare($pv, '8.3', '>=') ? (string)($st['php_binary'] ?? '') : 'The cron job uses PHP ' . $pv . '; Stream Recorder needs PHP 8.3 or newer. Put the path of a newer PHP in the cron line (cPanel hosts often have /opt/cpanel/ea-php83/root/usr/bin/php or /opt/alt/php83/usr/bin/php).'];
         $c[] = ['id' => 'exec', 'ok' => !empty($st['exec']), 'title' => 'Starting background jobs',
             'detail' => !empty($st['exec']) ? 'exec() works.' : 'PHP\'s exec() is disabled for the cron job: use one cron line per streamer (see the installation guide).'];
         $bad = (array)($st['secrets_unreadable'] ?? []);
@@ -601,6 +602,9 @@ function setup_checks(): array
         elseif ($yk === 'python' && empty($st['ytdlp_python'])) $yd = [false, 'found (' . $st['ytdlp'] . '), but it needs Python 3.11 or newer and none was found on the server. Ask your host which Python is available and set YTDLP_PYTHON in config.php, or see docs/platforms.md.'];
         else $yd = [true, 'found (' . $st['ytdlp'] . ($yk === 'python' ? ', runs with ' . $st['ytdlp_python'] : '') . '): YouTube video comes through yt-dlp.'];
         $c[] = ['id' => 'ytdlp', 'ok' => $yd[0], 'title' => 'yt-dlp (only for YouTube Live)', 'detail' => $yd[1]];
+        $dv = $st['data_version'] ?? null; $dc = $st['data_version_code'] ?? null;
+        if ($dv !== null && $dc !== null) $c[] = ['id' => 'data', 'ok' => $dv === $dc ? true : ($dv > $dc ? false : null), 'title' => 'Stored data format',
+            'detail' => $dv === $dc ? "format $dv, current." : ($dv > $dc ? "format $dv comes from a newer version than this one (knows $dc): an older version was put back. Recording goes on; to go back fully, restore the backup in recordings/.backup-*/ (see docs/MAINTENANCE.md)." : "format $dv: updated to $dc on the next cron run (a backup is made first).")];
         $c[] = ['id' => 'font', 'ok' => !empty($st['ext']['gd']) && !empty($st['ext']['font']) ? true : null, 'title' => 'Thumbnail text',
             'detail' => empty($st['ext']['gd']) ? 'PHP\'s GD with FreeType is missing: AI thumbnails come without text.' : (empty($st['ext']['font']) ? 'no font found: AI thumbnails come without text (see THUMBNAIL_FONT in config.example.php).' : 'GD and a font are there.')];
     }
@@ -670,7 +674,7 @@ function recording_dir($chan, $folder): ?string
     return $d;
 }
 
-if (!function_exists('mb_substr')) { function mb_substr($s, $start, $len = null) { return substr($s, $start, $len); } }
+if (!function_exists('mb_substr')) { function mb_substr($s, $start, $len = null, $enc = null) { return substr($s, $start, $len); } }
 
 /** Content type of a file the player/scan page may fetch from a recording folder, or null. */
 function file_type(string $name): ?string

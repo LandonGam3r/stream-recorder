@@ -1,0 +1,19 @@
+# PHPStan (static analysis) - run in CI (.github/workflows/check.yml); locally: php phpstan.phar analyse
+# Level 2 from 2.2: no unknown functions, classes, methods or variables, right argument counts.
+# Raise the level step by step; see docs/MAINTENANCE.md.
+parameters:
+  level: 2
+  paths:
+    - server
+    - dashboard/index.php
+  excludePaths:
+    - server/recordings (?)
+    - server/config.php (?)
+  ignoreErrors:
+    # Defined at runtime from RECORDER_DIR or the folder next to the dashboard (dashboard/index.php, recorder_dir()).
+    - message: '#^Constant REC_DIR not found\.$#'
+      path: dashboard/index.php
+    # PHPStan 2.3 reports the time mapper's $tl and $start as unused, but the closure uses both (tests/test_moments.php).
+    - identifier: closure.unusedUse
+      path: server/moments.php
+      count: 2

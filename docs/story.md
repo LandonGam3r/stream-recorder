@@ -98,17 +98,27 @@ Twitch and Kick needed nothing more; Landon tested them again and called them re
 
 From here on, this story is updated with every release. Next up is 2.2: the groundwork for maintaining the app for years, following a development framework Landon set up for all his projects, with one rule added along the way: experiments are free; the process is for what ships.
 
-## In numbers (at 2.1.0)
+## Version 2.2: built to last (29 November)
+
+2.2 has almost nothing new to look at, on purpose. Landon had written a development framework for all his projects, seven phases from planning to maintenance, with one demand running through it: an app has to survive its own updates and the world changing around it. He asked Claude to apply it to Stream Recorder and to say first what that would mean, before changing anything. The answer was a list: the documents a project of this size should have, the parts of the app that weren't ready for years of updates, and four questions only he could answer. He answered them in one message: raise the PHP minimum, keep the to-do list in GitHub Issues, and yes to static analysis and a weekly check against the real services.
+
+First came a maintenance guide: everything the app depends on, when each of those stops getting security fixes, and what to check when. Landon read it through before saying go. Then Claude wrote down what had so far lived only in the conversation: a plan, the requirements, the design, and eight short records of the big decisions and why they were made.
+
+The most important piece is the one you'll never see working. What the recorder stores, the streamer list and the state of every recording, now has a format number. When an update changes that format, the first cron run makes a backup and updates it step by step, before any recording starts. A test takes data as 2.1 left it, puts the new version on top, and checks that every streamer, setting and recording is still there. Around it came the rest of the groundwork: tests on three PHP versions, Dependabot to propose updates, a release that builds itself with a checksum, and every Monday a check that follows a real Twitch stream down to a piece of video and opens an issue when a service changes.
+
+Static analysis, a program that reads all the code looking for mistakes, found nothing serious but a few untidy corners, and one fact about itself: it reported two variables as unused that the code clearly uses. Claude reproduced that in a ten-line file before believing either side. Writing the weekly check turned up something real too: the recorder assumed Twitch always gives full web addresses. It does today; now it doesn't have to.
+
+## In numbers (at 2.2.0)
 
 | | |
 |---|---|
-| From first question to 2.1.0 | about two weeks (first public release 22 November, 2.1.0 on 29 November) |
-| Releases | 23 (1.0.0 … 1.8.6, 2.0.0, 2.1.0) |
-| Commits | 65 |
-| Code | about 17,500 lines: PHP ~12,200, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
-| Documentation | about 27,000 words in 20 guides, plus the changelog and this story |
-| Automated checks | 239 unit checks and 62 HTTP checks, run on every commit |
+| From first question to 2.2.0 | about two weeks (first public release 22 November, 2.2.0 on 29 November) |
+| Releases | 24 (1.0.0 … 1.8.6, 2.0.0, 2.1.0, 2.2.0) |
+| Commits | about 70 |
+| Code | about 17,600 lines: PHP ~12,600, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
+| Documentation | about 33,000 words: 21 guides, 8 decision records, the changelog and this story |
+| Automated checks | 253 unit checks, 62 HTTP checks and 18 upgrade checks, on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
-| Conversation | one long working session of about 240 turns between Landon and Claude |
+| Conversation | one long working session of about 250 turns between Landon and Claude |
 
 This table is updated with every release.

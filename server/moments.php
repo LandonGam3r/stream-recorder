@@ -15,8 +15,8 @@
 const MOMENT_TYPES = ['text', 'user', 'burst', 'category', 'speech'];
 
 // Without PHP's mbstring extension: simple stand-ins (case-insensitive for plain letters only).
-if (!function_exists('mb_stripos')) { function mb_stripos($h, $n) { return stripos($h, $n); } }
-if (!function_exists('mb_strtolower')) { function mb_strtolower($s) { return strtolower($s); } }
+if (!function_exists('mb_stripos')) { function mb_stripos($h, $n, $offset = 0, $enc = null) { return stripos($h, $n, $offset); } }
+if (!function_exists('mb_strtolower')) { function mb_strtolower($s, $enc = null) { return strtolower($s); } }
 
 function moments_rules(string $file): array
 {
