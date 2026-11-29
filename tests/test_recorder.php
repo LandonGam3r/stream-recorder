@@ -81,3 +81,9 @@ check(substr(file_get_contents("$d/conversion.log"), -11) === "after trim\n", 'f
 same(av_frame_cores([0, 2048, 4096, 6144, 7168, 8192, 9216], 44100, [1, 44100]), [22050, 22050, 22050, 44100, 44100, 44100, 44100], 'sound frames: HE-AAC then plain AAC');
 same(av_frame_cores([0, 1024, 90000, 91024], 44100, [1, 44100]), [44100, 44100, 44100, 44100], 'sound frames: a jump keeps the kind before it');
 same(av_frame_cores([0, 655360 * 2, 655360 * 4], 44100, [1, 28224000]), [22050, 22050, 22050], 'sound frames: times in another time base');
+
+// A new recording starts near the live point, not at the start of YouTube's long backlog.
+$segs = array_map(function ($i) { return ['seq' => 100 + $i, 'dur' => 5.0]; }, range(0, 179));   // 15 minutes of 5-second pieces
+same(catch_up_start($segs, 30), 174, 'live point: the last 30 seconds');
+same(catch_up_start($segs, 4 * 60 + 60), 120, 'a stream that started 4 minutes ago: from (about) its beginning');
+same(catch_up_start(array_slice($segs, 0, 4), 30), 0, 'a short window (Twitch, Kick): everything');

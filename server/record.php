@@ -57,6 +57,7 @@ foreach ([
     'LOG_MAX_MB'              => 5,
     'MOMENTS_QUOTE_CHAT'      => true,
     'GAP_REPAIR'              => true,
+    'CATCH_UP_MINUTES'        => 5,
     'YTDLP'                   => true,
     'YTDLP_PYTHON'            => '',
     'DEBUG'                   => false,
@@ -562,6 +563,19 @@ while (true) {
                 if ($state['runs'] === 1) {
                     $window = array_sum(array_column($segs, 'dur'));
                     logmsg(sprintf('Playlist window: %d segments / %.0fs', count($segs), $window));
+                }
+                // A new recording starts at the live point. YouTube keeps 15-40 minutes of a stream available; starting at the
+                // oldest piece left the recording minutes behind what was live (and the chat). Only a stream that started a
+                // few minutes ago (CATCH_UP_MINUTES) is recorded from its beginning.
+                if ($state['last_seq'] < 0 && empty($state['seconds'])) {
+                    $age = time() - (int)strtotime((string)($state['started_at'] ?? ''));
+                    $keep = $age > 0 && $age <= CATCH_UP_MINUTES * 60 ? $age + 60 : 30;
+                    $from = catch_up_start($segs, (float)$keep);
+                    if ($from > 0) {
+                        $state['last_seq'] = $segs[$from]['seq'] - 1;
+                        logmsg(sprintf('Starting near the live point: the stream started %s ago, so the %.0f minutes of it that %s still offers are skipped (CATCH_UP_MINUTES = %s)',
+                            $age > 0 ? gmdate($age >= 3600 ? 'G \h i \m\i\n' : 'i \m\i\n', $age) : 'a while', array_sum(array_column(array_slice($segs, 0, $from), 'dur')) / 60, $P['label'] ?? 'the platform', CATCH_UP_MINUTES));
+                    }
                 }
                 if ($state['last_seq'] >= 0 && ($first > $state['last_seq'] + 1000 || $last < $state['last_seq'] - 10)) {
                     logmsg("Segment numbering reset (was {$state['last_seq']}, now $first-$last); continuing");
@@ -1258,6 +1272,17 @@ function hls_abs(string $u, string $base): string
     $b = strtok($base, '?');
     if ($u !== '' && $u[0] === '/') return preg_replace('#^(https?://[^/]+).*$#', '$1', $b) . $u;
     return substr($b, 0, (int)strrpos($b, '/') + 1) . $u;
+}
+
+/** Index of the first segment to record so that at most $seconds of the playlist's window lie before the live point. */
+function catch_up_start(array $segs, float $seconds): int
+{
+    $total = 0.0;
+    for ($i = count($segs) - 1; $i >= 0; $i--) {
+        $total += (float)$segs[$i]['dur'];
+        if ($total > $seconds) return $i + 1 < count($segs) ? $i + 1 : $i;
+    }
+    return 0;
 }
 
 /** The sound's playlist: ['segs' => [seq => address], 'init' => address or null, 'max' => last seq], or null. */

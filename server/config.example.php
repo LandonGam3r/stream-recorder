@@ -102,6 +102,12 @@ define('MOMENTS_QUOTE_CHAT', true);
 // (most do; subscriber-only VODs work with your Twitch login when you are subscribed). false = leave holes.
 define('GAP_REPAIR', true);
 
+// ---------------------------------------------------------------- where a new recording starts
+
+// A recording starts at the live point. YouTube keeps the last 15-40 minutes of a stream available: when a stream started
+// at most this many minutes ago, the recorder reaches back and records it from its first second. 0 = always start live.
+define('CATCH_UP_MINUTES', 5);
+
 // ---------------------------------------------------------------- Kick
 
 // Kick's chat: the recorder asks Kick which realtime service to use (Centrifugo since October 2026).
