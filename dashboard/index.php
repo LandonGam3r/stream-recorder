@@ -1185,7 +1185,10 @@ if (isset($_GET['scanapi'])) {
             if (!is_string($k) || !is_string($v) || $v === '' || $v === $k) continue;
             $clean[mb_substr($k, 0, 600)] = mb_substr($v, 0, 900);
         }
-        $json = json_encode(['target' => $target, 'map' => (object)$clean], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $stats = [];
+        foreach (['summary', 'failed', 'missing'] as $k) if (isset($in['stats'][$k]) && is_string($in['stats'][$k])) $stats[$k] = mb_substr($in['stats'][$k], 0, 600);
+        if ($stats) $stats['at'] = time();
+        $json = json_encode(['target' => $target, 'map' => (object)$clean] + ($stats ? ['stats' => $stats] : []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if (strlen($json) > 20 * 1048576) action_fail(413, 'Translated chat is too large.');
         file_put_contents("$d/chat_translation.$target.json", $json, LOCK_EX);
         echo json_encode(['ok' => true, 'count' => count($clean)]);

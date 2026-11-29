@@ -314,7 +314,7 @@
       const r = await fetch(SRC.files + 'chat.txt', { credentials: 'same-origin', cache: 'no-store' });
       return r.ok ? r.text() : null;
     },
-    saveChat(target, map) { return this.api('chat', { target, map }); },
+    saveChat(target, map, stats) { return this.api('chat', { target, map, stats }); },
     saveText(text) { return this.api('text', { text }); },
     saveSummary(text) { return this.api('summary', { text }); },
     async spokenLanguage() { await this.refresh(); return this.status.transcript.language || ''; },
@@ -412,7 +412,7 @@
       if (t.target && t.segments.some(g => g[3])) await this.write('subtitles.' + t.target + '.vtt', vtt(t.segments, 3));
     },
     chatText() { return this.chatFile ? this.chatFile.text() : null; },
-    saveChat(target, map) { return this.write('chat_translation.' + target + '.json', JSON.stringify({ target, map })); },
+    saveChat(target, map, stats) { return this.write('chat_translation.' + target + '.json', JSON.stringify({ target, map, stats })); },
     saveText(text) { return this.write('transcript.txt', text); },
     saveSummary(text) { return this.write('ai_summary.md', text); },
     async spokenLanguage() { return (this.transcript && this.transcript.language) || ''; },
@@ -660,12 +660,25 @@
     if (chat && 'LanguageDetector' in self) jobs.push(LanguageDetector.create().then(d => { detector = d; }).catch(e => log('Language detection unavailable: ' + e.message, 'warn')));
     await Promise.all(jobs);
   }
-  const trErrors = { n: 0, first: '' };
+  const trErrors = { n: 0, first: '', renewed: {} };
   async function translateText(src, text) {
     const t = translators[src];
     if (!t) return '';
     try { return (await t.translate(text)).trim(); }
-    catch (e) { trErrors.n++; if (!trErrors.first) trErrors.first = e.message || String(e); return ''; }
+    catch (e) {
+      // Chrome can let a translator go after a long scan, or lose it now and then: make a fresh one and try once more.
+      if (!TEST && 'Translator' in self && !(trErrors.renewed[src] > 3)) {
+        trErrors.renewed[src] = (trErrors.renewed[src] || 0) + 1;
+        try {
+          const opts = { sourceLanguage: src, targetLanguage: t.targetLanguage || (translators[src] && translators[src].targetLanguage) };
+          if (opts.targetLanguage && await Translator.availability(opts) === 'available') {
+            translators[src] = await Translator.create(opts);
+            return (await translators[src].translate(text)).trim();
+          }
+        } catch (e2) {}
+      }
+      trErrors.n++; if (!trErrors.first) trErrors.first = e.message || String(e); return '';
+    }
   }
   async function translateSegs(segs, spoken) {
     const out = [];
@@ -1241,11 +1254,15 @@
       if (out && out.toLowerCase().replace(/\W+/g, '') !== txt.toLowerCase().replace(/\W+/g, '')) { map[txt] = out; translated++; }
       else if (out) count.same++;
     }
-    await B.saveChat(target, map);
-    log('Chat: ' + translated + ' of ' + list.length + ' different messages translated in ' + Math.max(1, Math.round((performance.now() - t0) / 1000)) + ' s ('
+    const summary = 'Chat: ' + translated + ' of ' + list.length + ' different messages translated in ' + Math.max(1, Math.round((performance.now() - t0) / 1000)) + ' s ('
       + count.stream + ' taken as ' + langName(spoken) + ', ' + count.other + ' recognised as another language, '
-      + count.target + ' already in ' + langName(target) + ', ' + count.same + ' unchanged by the translator)', 'ok');
-    if (trErrors.n > err0) log('The translator failed on ' + (trErrors.n - err0) + ' messages: ' + trErrors.first, 'warn');
+      + count.target + ' already in ' + langName(target) + ', ' + count.same + ' unchanged by the translator)';
+    const failed = trErrors.n > err0 ? 'The translator failed on ' + (trErrors.n - err0) + ' messages: ' + trErrors.first : '';
+    const notDone = Object.keys(missing).length ? 'Not translated (no language pack yet): ' + Object.entries(missing).map(([l, k]) => langName(l) + ' ' + k).join(', ') : '';
+    // Kept with the translation, so it can be read from the recording folder later.
+    await B.saveChat(target, map, { summary, failed, missing: notDone, at: Math.floor(Date.now() / 1000) });
+    log(summary, translated || !list.length ? 'ok' : 'warn');
+    if (failed) log(failed + (Object.keys(trErrors.renewed).length ? ' (also after making a fresh translator)' : ''), 'warn');
     await writeText(spoken, target, map);
     const miss = Object.entries(missing).sort((a, b) => b[1] - a[1]);
     if (miss.length) {
