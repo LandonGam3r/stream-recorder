@@ -7,7 +7,7 @@ parameters:
     - server
     - dashboard/index.php
   excludePaths:
-    - server/recordings
+    - server/recordings (?)
     - server/config.php (?)
   ignoreErrors:
     # Defined at runtime from RECORDER_DIR or the folder next to the dashboard (dashboard/index.php, recorder_dir()).
