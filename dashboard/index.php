@@ -415,7 +415,7 @@ function collect(): array
                     'started' => !empty($u['session'])];
             }
             $recordings[] = [
-                'folder' => basename($d), 'title' => $meta['title'] ?? '', 'started' => $meta['stream_started'] ?? null,
+                'folder' => basename($d), 'title' => $meta['title'] ?? '', 'started' => recording_started($meta),
                 'ended' => $meta['stream_ended'] ?? null, 'seconds' => $meta['recorded_seconds'] ?? null,
                 'files' => $files, 'size' => $size, 'status' => $status, 'upload' => $progress,
                 'youtube' => $meta['youtube'] ?? null,
@@ -736,6 +736,15 @@ function ai_extras_info(string $d): ?array
         'thumbnail_text' => $x['thumbnail']['text'] ?? null, 'questions' => count($ask)];
 }
 
+/** When a recording began: the stream's start, or - when it was switched on later in the stream - its own start. */
+function recording_started(array $meta): ?string
+{
+    $st = (string)($meta['stream_started'] ?? '');
+    $vs = (string)($meta['video_start'] ?? '');
+    if ($vs !== '' && $st !== '' && strtotime(substr($vs, 0, 19)) - strtotime($st) > 300) return substr($vs, 0, 19);
+    return $st !== '' ? $st : null;
+}
+
 /** Subtitle and chat-translation files of a recording: [['name' => ..., 'lang' => ..., 'kind' => 'subs'|'chat'], ...] */
 function scan_outputs(string $d): array
 {
@@ -1040,7 +1049,7 @@ if (isset($_GET['scan'])) {
     $ch = (string)$_GET['ch'];
     $src = [
         'channel' => $ch, 'folder' => basename($d),
-        'title' => (string)($meta['title'] ?? ''), 'started' => (string)($meta['stream_started'] ?? ''),
+        'title' => (string)($meta['title'] ?? ''), 'started' => (string)recording_started($meta),
         'seconds' => (float)($meta['recorded_seconds'] ?? 0),
         'api' => $self . '?scanapi=1',
         'files' => $self . '?ch=' . rawurlencode($ch) . '&file=' . rawurlencode(basename($d)) . '&name=',

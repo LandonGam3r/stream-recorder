@@ -371,7 +371,10 @@ if (($state['stream_id'] ?? null) !== $stream['id']) {
         finalize($state, $info['display'], $chanDir);
     }
     // Same stream back after a short drop? Use a new folder, never append to a finished one.
-    $dirName = date('Y-m-d_His', strtotime($stream['createdAt'])) . '_' . $stream['id'];
+    // Named after the stream's start - or, when recording begins long after it (switched on hours into a stream), after
+    // the recording's own start, so recordings of one long broadcast don't all get the same name.
+    $since = strtotime((string)$stream['createdAt']) ?: time();
+    $dirName = date('Y-m-d_His', time() - $since > CATCH_UP_MINUTES * 60 + 300 ? time() : $since) . '_' . $stream['id'];
     for ($n = 2; is_dir("$chanDir/$dirName" . ($n > 2 ? '_part' . ($n - 1) : '')); $n++);
     $dirName .= $n > 2 ? '_part' . ($n - 1) : '';
     $state = [
@@ -3205,6 +3208,7 @@ function finalize(array $s, string $display, string $chanDir): void
             return sprintf('Changed at %s:  "%s" (%s)', gmdate('H:i:s', (int)$c['video']), $c['title'], $c['game']);
         }, $s['changes'] ?? []),
         'Started:          ' . date('Y-m-d H:i', strtotime($s['started_at'])),
+        ...(!empty($s['video_start']) && $s['video_start'] - strtotime($s['started_at']) > 300 ? ['Recorded from:    ' . date('Y-m-d H:i', (int)$s['video_start']) . ' (switched on during the stream)'] : []),
         'Ended (approx):   ' . date('Y-m-d H:i'),
         'Stream length:    ' . gmdate('H:i:s', max(0, $wall)) . ' (approx.)',
         'Recorded video:   ' . gmdate('H:i:s', (int)$s['seconds']),

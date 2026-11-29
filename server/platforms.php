@@ -619,7 +619,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     if (!$yt) return null;
     $cache = (defined('RECORDINGS_DIR') ? RECORDINGS_DIR : sys_get_temp_dir()) . '/.ytdlp_hls.json';
     $c = json_decode((string)@file_get_contents($cache), true) ?: [];
-    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url']) && ($c[$videoId]['v'] ?? 0) >= 3) {   // v3: sound too
+    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url']) && ($c[$videoId]['v'] ?? 0) >= 4) {   // v4: sound and quality
         $GLOBALS['hlsAudio'] = $c[$videoId]['audio'] ?? null;
         $GLOBALS['ytdlpQuality'] = $c[$videoId]['q'] ?? '';
         return $c[$videoId]['url'];
@@ -693,7 +693,14 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
         return null;
     }
     $GLOBALS['ytdlpQuality'] = $q ?? '';
-    $c[$videoId] = ['at' => time(), 'url' => $url, 'audio' => $GLOBALS['hlsAudio'], 'q' => $GLOBALS['ytdlpQuality'], 'v' => 3];
+    // Which qualities YouTube offered (as HLS, the kind the recorder can record): shows why a stream is recorded at what it is.
+    $offered = [];
+    foreach ((array)($j['formats'] ?? []) as $f) {
+        if (strpos((string)($f['protocol'] ?? ''), 'm3u8') !== false && ($f['vcodec'] ?? '') !== 'none' && ($f['height'] ?? 0)) $offered[(int)$f['height'] * 1000 + (int)($f['fps'] ?? 0)] = $f['height'] . 'p' . (($f['fps'] ?? 0) > 30 ? (int)$f['fps'] : '');
+    }
+    ksort($offered);
+    if ($offered && function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg('YouTube offers ' . implode(', ', array_unique($offered)) . ' - recording ' . ($GLOBALS['ytdlpQuality'] ?: '?'));
+    $c[$videoId] = ['at' => time(), 'url' => $url, 'audio' => $GLOBALS['hlsAudio'], 'q' => $GLOBALS['ytdlpQuality'], 'v' => 4];
     @file_put_contents($cache, json_encode($c));
     return $url;
 }
