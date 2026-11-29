@@ -127,17 +127,30 @@ if ($arg1 === '--repair-sound') {
     $dir = realpath(RECORDINGS_DIR . '/' . $rel);
     $ff = find_ffmpeg();
     if (!$dir || strpos($dir, realpath(RECORDINGS_DIR) . '/') !== 0 || !is_file("$dir/video.mp4") || !$ff) { fwrite(STDERR, "Usage: php record.php --repair-sound <streamer>/<recording folder> (needs its video.mp4 and ffmpeg)\n"); exit(1); }
-    if (av_sound_problem_file($ff, "$dir/video.mp4") === null) { echo "The sound of this recording already plays fine - nothing to do.\n"; exit(0); }
+    echo "Checking the sound of " . basename($dir) . "...\n";
+    [$bad0, $frames0] = av_sound_error_count($ff, "$dir/video.mp4");
+    echo "  now: $bad0 sound decoding errors in $frames0 frames\n";
+    if ($bad0 === 0) { echo "The sound of this recording already plays fine - nothing to do.\n"; exit(0); }
+    echo "Giving every sound frame its description back...\n";
     $adts = av_adts_from_file($ff, "$dir/video.mp4", $dir);
-    if ($adts === null) { echo "Could not read the sound frames of this recording.\n"; exit(1); }
+    if ($adts === null) { echo "Repair failed at step 1: could not read the sound frames of this recording (" . ($GLOBALS['avError'] ?? '?') . ").\n"; exit(1); }
     file_put_contents("$dir/.sound.aac", $adts);
+    [$bad1, $frames1] = av_sound_error_count($ff, "$dir/.sound.aac");
+    echo "  rebuilt sound: $bad1 decoding errors in $frames1 frames\n";
+    echo "Putting picture and rebuilt sound together...\n";
+    $o = [];
     @exec(escapeshellarg($ff) . ' -nostdin -v error -y -i ' . escapeshellarg("$dir/video.mp4") . ' -i ' . escapeshellarg("$dir/.sound.aac")
         . ' -map 0:v:0 -map 1:a:0 -c copy -bsf:a aac_adtstoasc -movflags +faststart ' . escapeshellarg("$dir/video.repaired.mp4") . ' 2>&1', $o, $rc);
     @unlink("$dir/.sound.aac");
-    if ($rc !== 0 || av_sound_problem_file($ff, "$dir/video.repaired.mp4") !== null) { @unlink("$dir/video.repaired.mp4"); echo "Repair failed: " . implode(' ', array_slice($o, 0, 3)) . "\n"; exit(1); }
+    $o = array_values(array_filter($o, function ($l) { return strpos($l, 'Number of bands') === false && strpos($l, 'channel element') === false; }));   // the old sound being read
+    if ($rc !== 0 || !is_file("$dir/video.repaired.mp4")) { @unlink("$dir/video.repaired.mp4"); echo "Repair failed at step 2 (ffmpeg exit $rc): " . implode(' / ', array_slice($o, -3)) . "\n"; exit(1); }
+    [$bad2, $frames2] = av_sound_error_count($ff, "$dir/video.repaired.mp4");
+    echo "  repaired file: $bad2 sound decoding errors in $frames2 frames\n";
+    // A handful of damaged frames (a hiccup in the stream) is fine; the file plays. Thousands are not.
+    if ($frames2 === 0 || $bad2 > max(5, $frames2 / 200)) { @unlink("$dir/video.repaired.mp4"); echo "Repair failed at step 3: the repaired sound still has too many errors. Send the lines above to the developer.\n"; exit(1); }
     rename("$dir/video.mp4", "$dir/video.before-repair.mp4");
     rename("$dir/video.repaired.mp4", "$dir/video.mp4");
-    echo "Repaired: video.mp4 now has readable sound. The old file is video.before-repair.mp4 - delete it once you've checked.\n";
+    echo "Repaired: video.mp4 now has readable sound" . ($bad2 ? " ($bad2 damaged frames left, a few milliseconds each)" : '') . ". The old file is video.before-repair.mp4 - delete it once you've checked.\n";
     exit(0);
 }
 if ($arg1 === '--ai') {
@@ -1353,6 +1366,16 @@ function av_sound_problem(string $ff, string $recDir, string $piece): ?string
     $r = av_sound_problem_file($ff, $f);
     @unlink($f);
     return $r;
+}
+
+/** [decoding errors, sound frames] of a whole file's sound. */
+function av_sound_error_count(string $ff, string $f): array
+{
+    $out = [];
+    @exec(escapeshellarg($ff) . ' -nostdin -hide_banner -v error -i ' . escapeshellarg($f) . ' -map 0:a:0 -f null - 2>&1', $out);
+    $info = [];
+    @exec(escapeshellarg($ff) . ' -nostdin -v quiet -i ' . escapeshellarg($f) . ' -map 0:a:0 -c copy -f framecrc - 2>/dev/null | grep -c "^0,"', $info);
+    return [count(array_filter($out, 'trim')), (int)($info[0] ?? 0)];
 }
 
 function av_sound_problem_file(string $ff, string $f, int $seconds = 0): ?string
