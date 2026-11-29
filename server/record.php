@@ -3210,7 +3210,7 @@ function finalize(array $s, string $display, string $chanDir): void
         'Started:          ' . date('Y-m-d H:i', strtotime($s['started_at'])),
         ...(!empty($s['video_start']) && $s['video_start'] - strtotime($s['started_at']) > 300 ? ['Recorded from:    ' . date('Y-m-d H:i', (int)$s['video_start']) . ' (switched on during the stream)'] : []),
         'Ended (approx):   ' . date('Y-m-d H:i'),
-        'Stream length:    ' . gmdate('H:i:s', max(0, $wall)) . ' (approx.)',
+        'Stream length:    ' . ($wall >= 86400 ? intdiv($wall, 86400) . ' days ' : '') . gmdate('H:i:s', max(0, $wall) % 86400) . ' (approx.)',
         'Recorded video:   ' . gmdate('H:i:s', (int)$s['seconds']),
         sprintf('File size:        %.1f MB', $s['bytes'] / 1048576),
         "Gaps:             {$s['gaps']} ({$s['missing_segments']} segments missing)",

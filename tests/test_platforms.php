@@ -106,3 +106,8 @@ same(youtube_viewers_from_html('..."viewCount":{"runs":[{"text":"1,234"},{"text"
 same(youtube_viewers_from_html('..."viewCount":{"simpleText":"56 watching now"}...'), 56, 'YouTube viewers (simple text)');
 same(youtube_viewers_from_html('..."originalViewCount":"789"... 1 watching now'), 789, 'YouTube viewers (original count)');
 same(youtube_viewers_from_html('..."viewCount":{"simpleText":"12,345 views"}...'), null, 'a video\'s total views are not viewers');
+
+// YouTube chat: "Live chat" (all messages) rather than the page's default "Top chat".
+$page = '{"continuations":[{"reloadContinuationData":{"continuation":"TOPCHAT_0123456789abcdefghij"}}]} ... "subMenuItems":[{"title":"Top chat","selected":true,"continuation":{"reloadContinuationData":{"continuation":"TOPCHAT_0123456789abcdefghij"}}},{"title":"Live chat","selected":false,"continuation":{"reloadContinuationData":{"continuation":"LIVECHAT_0123456789abcdefghij"}}}]';
+same(youtube_chat_continuation($page), 'LIVECHAT_0123456789abcdefghij', 'YouTube chat: Live chat (all messages)');
+same(youtube_chat_continuation('{"continuation":"ONLY_0123456789abcdefghijkl"}'), 'ONLY_0123456789abcdefghijkl', 'YouTube chat: the only one there is');

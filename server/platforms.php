@@ -380,9 +380,20 @@ function youtube_chat_connect(string $videoId): ?array
     if ($html === null || $code !== 200) { logmsg("YouTube chat: page not available (HTTP $code)"); return null; }
     $key = preg_match('/"INNERTUBE_API_KEY"\s*:\s*"([A-Za-z0-9_-]+)"/', $html, $m) ? $m[1] : '';
     $ver = preg_match('/"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([0-9.]+)"/', $html, $m) ? $m[1] : '2.20261101.00.00';
-    $cont = preg_match('/"continuation"\s*:\s*"([A-Za-z0-9_%-]{20,})"/', $html, $m) ? $m[1] : '';
+    $cont = youtube_chat_continuation($html);
     if ($key === '' || $cont === '') { logmsg('YouTube chat: could not read the chat page (chat off, or YouTube refuses this server)'); return null; }
+    if (empty($GLOBALS['ytChatLogged'])) { $GLOBALS['ytChatLogged'] = 1; logmsg('YouTube chat connected' . (strpos($html, '"Live chat"') !== false ? ' (Live chat: all messages)' : '')); }
     return ['proto' => 'ytpoll', 'key' => $key, 'ver' => $ver, 'cont' => $cont, 'next' => microtime(true), 'fails' => 0];
+}
+
+/**
+ * Where reading the chat starts. The chat page opens in "Top chat", which leaves out part of the messages;
+ * its menu also offers "Live chat" (all messages), which is what a recording should have.
+ */
+function youtube_chat_continuation(string $html): string
+{
+    if (preg_match('/"title"\s*:\s*"Live chat"[^{}]{0,200}?"continuation"\s*:\s*\{\s*"reloadContinuationData"\s*:\s*\{\s*"continuation"\s*:\s*"([A-Za-z0-9_%-]{20,})"/', $html, $m)) return $m[1];
+    return preg_match('/"continuation"\s*:\s*"([A-Za-z0-9_%-]{20,})"/', $html, $m) ? $m[1] : '';
 }
 
 /** Waits up to $timeout seconds; when YouTube's next poll is due, asks it for new chat. */

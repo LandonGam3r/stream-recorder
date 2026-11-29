@@ -2,7 +2,7 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
-## [2.1.0] - 2026-11-28
+## [2.1.0] - 2026-11-29
 
 A new look: the dashboard is now made of pages, with a status page and pictures of your streamers. Updating from 2.0: upload both folders; `server/home.php` is new.
 
@@ -31,6 +31,8 @@ A new look: the dashboard is now made of pages, with a status page and pictures 
 - **YouTube streamer names were the stream's title** (the live page's title), so alerts said "🔴LIVE | … streamed: 🔴LIVE | …". The channel's own name is used now.
 - **Recordings switched on during a long stream all got the stream's start as their name and date** (e.g. 01:12 for every recording of a broadcast that began at 01:12), so a new one could take a deleted one's name and overwrite your downloaded copy. Such recordings are now named and dated after their own start; the end-of-stream summary adds "Recorded from".
 - **The log lists the qualities YouTube offers** (as HLS, the kind the recorder records), e.g. "YouTube offers 144p, …, 1080p60 - recording 1080p60". 1440p and 4K that YouTube only shows in the browser (DASH) can't be recorded yet.
+- **YouTube chat** is read from "Live chat" (all messages) instead of YouTube's default "Top chat", which leaves part of them out. The log says when the chat is connected.
+- **Stream length** in the end-of-stream summary showed at most 24 hours (a 24/7 stream running for weeks said "01:15:47").
 - **YouTube viewer counts** were never read; they are now ("1,234 watching now" on the live page), every minute like Twitch and Kick.
 - **Home: the alerts card** shows what happened and the streamer on top, the title on one line below, and the time in its own column. The log names the YouTube quality it records (e.g. 1080p60) instead of "source".
 - **A conversion log could grow by megabytes a minute** when ffmpeg repeats a warning on every packet. Past 2 MB the recorder now keeps only its start and its newest lines.
