@@ -86,9 +86,10 @@ End of security support, as published by the PHP and Python projects (checked No
 ## Releasing
 
 1. On the release branch: version in `server/record.php` and `dashboard/index.php`, `CHANGELOG.md`, `docs/story.md`; CI green.
-2. Merge into `main`, then tag: `git tag v2.2.0 && git push origin v2.2.0`.
-3. The release workflow checks that the tag, both version numbers and the changelog agree, builds `stream-recorder-<version>.zip` with `git archive` (`.gitattributes` leaves tests and CI files out), checks it holds nothing secret, adds the `.sha256` file and makes a **draft** release with that version's changelog.
-4. Read the draft on GitHub, add the upgrade notes users need, and press Publish.
+2. Merge into `main`, then make the tag, in one of two ways:
+   - **with git:** `git tag v2.2.0 && git push origin v2.2.0`. The release workflow makes a **draft** release with that version's changelog; read it, add the upgrade notes users need, and press Publish.
+   - **on the GitHub website:** Releases → *Draft a new release* → *Choose a tag*, type `v2.2.0`, *Create new tag on publish*, target `main`; write the notes and press Publish. The release workflow then adds the zip and its checksum to that release within a few minutes.
+3. Either way, the workflow checks that the tag, both version numbers and the changelog agree, builds `stream-recorder-<version>.zip` with `git archive` (`.gitattributes` leaves tests and CI files out), checks it holds nothing secret, and adds the `.sha256` file. If the files don't appear, run it by hand: Actions → *release* → *Run workflow*, with the tag.
 
 ## Monitoring: how you know something is wrong
 

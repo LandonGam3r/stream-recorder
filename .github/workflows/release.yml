@@ -1,10 +1,20 @@
 name: release
 
-# Pushing a version tag (v2.2.0) builds the release zip and its SHA-256 checksum, and puts them in a draft release
-# with that version's part of CHANGELOG.md. Read it through on GitHub and press Publish (docs/MAINTENANCE.md, "Releasing").
+# A new version tag (v2.2.0) builds the release zip and its SHA-256 checksum (docs/MAINTENANCE.md, "Releasing").
+# - Tag pushed with git: makes a draft release with that version's part of CHANGELOG.md; read it and press Publish.
+# - Release published on the GitHub website (with "create new tag on publish"): adds the zip and checksum to it.
+# - Actions -> release -> Run workflow, with the tag: the same, by hand (if the automatic run didn't happen).
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag, e.g. v2.2.0 (must exist already)'
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -14,9 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ env.TAG }}
       - name: The tag matches the version in the code
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="${TAG#v}"
           r=$(grep -oP "const RECORDER_VERSION = '\K[0-9.]+" server/record.php)
           d=$(grep -oP "const DASHBOARD_VERSION = '\K[0-9.]+" dashboard/index.php)
           echo "tag $v, record.php $r, dashboard $d"
@@ -24,8 +36,8 @@ jobs:
           grep -q "^## \[$v\]" CHANGELOG.md
       - name: Build the zip and its checksum
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          git archive --format=zip --prefix="stream-recorder-$v/" -o "stream-recorder-$v.zip" "$GITHUB_REF_NAME"
+          v="${TAG#v}"
+          git archive --format=zip --prefix="stream-recorder-$v/" -o "stream-recorder-$v.zip" HEAD
           # Nothing secret or personal, and no development files, may be in it.
           if unzip -Z1 "stream-recorder-$v.zip" | grep -E '(^|/)(config\.php|secret/|channels\.json|\.env|tests/|\.github/)|\.enc$|dashboard_key'; then
             echo "::error::the zip holds a file that must not be in a release"; exit 1
@@ -36,9 +48,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="${TAG#v}"
           awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on' CHANGELOG.md > notes.md
           printf '\n---\n**Checksum (SHA-256)** of the zip: `%s`\nCheck it before installing: `sha256sum -c stream-recorder-%s.zip.sha256` (Linux/macOS) or `Get-FileHash stream-recorder-%s.zip` (Windows PowerShell).\n' \
             "$(cut -d' ' -f1 "stream-recorder-$v.zip.sha256")" "$v" "$v" >> notes.md
-          gh release create "$GITHUB_REF_NAME" --draft --title "Stream Recorder $v" --notes-file notes.md \
-            "stream-recorder-$v.zip" "stream-recorder-$v.zip.sha256"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Made on the website: keep its text, add the files and the checksum line.
+            gh release upload "$TAG" "stream-recorder-$v.zip" "stream-recorder-$v.zip.sha256" --clobber
+            body=$(gh release view "$TAG" --json body --jq .body)
+            case "$body" in *"Checksum (SHA-256)"*) ;; *) printf '%s\n%s' "$body" "$(sed -n '/^---$/,$p' notes.md)" > body.md; gh release edit "$TAG" --notes-file body.md ;; esac
+          else
+            gh release create "$TAG" --draft --title "Stream Recorder $v" --notes-file notes.md \
+              "stream-recorder-$v.zip" "stream-recorder-$v.zip.sha256"
+          fi
