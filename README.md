@@ -92,7 +92,7 @@ Everything included (ffmpeg, fonts), dashboard on http://localhost:8080. → [do
 | [Troubleshooting](docs/troubleshooting.md) | Log messages and common problems |
 | [PC tools](pc-tools/README.md) | Stand-alone player, PC scan, AI summary of links or folders, YouTube folder uploader |
 | [Changelog](CHANGELOG.md) | What changed in each version |
-| [The story](docs/story.md) | How it came together, from the first idea to 2.0.0 |
+| [The story](docs/story.md) | How it came together, from the first idea to today |
 
 ## Requirements
 
