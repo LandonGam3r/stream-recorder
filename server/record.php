@@ -137,11 +137,24 @@ if ($arg1 === '--repair-sound') {
     file_put_contents("$dir/.sound.aac", $adts);
     [$bad1, $frames1] = av_sound_error_count($ff, "$dir/.sound.aac");
     echo "  rebuilt sound: $bad1 decoding errors in $frames1 frames\n";
-    echo "Putting picture and rebuilt sound together...\n";
+    $mixed = !empty($GLOBALS['avMixed']);
+    echo "Putting picture and rebuilt sound together" . ($mixed ? " (the sound changes kind halfway, so it is re-encoded as one AAC track, 128 kb/s)" : '') . "...\n";
     $o = [];
-    @exec(escapeshellarg($ff) . ' -nostdin -v error -y -i ' . escapeshellarg("$dir/video.mp4") . ' -i ' . escapeshellarg("$dir/.sound.aac")
-        . ' -map 0:v:0 -map 1:a:0 -c copy -bsf:a aac_adtstoasc -movflags +faststart ' . escapeshellarg("$dir/video.repaired.mp4") . ' 2>&1', $o, $rc);
+    $runFiles = [];
+    if ($mixed) {
+        // Each stretch is decoded on its own (a decoder that saw HE-AAC would stretch the plain frames after it), then joined.
+        foreach ($GLOBALS['avRuns'] as $k => $r) { $runFiles[$k] = "$dir/.sound_$k.aac"; file_put_contents($runFiles[$k], $r); }
+        $in = ''; $refs = '';
+        foreach ($runFiles as $k => $f) { $in .= ' -i ' . escapeshellarg($f); $refs .= '[' . ($k + 1) . ':a]'; }
+        $cmd = escapeshellarg($ff) . ' -nostdin -v error -y -i ' . escapeshellarg("$dir/video.mp4") . $in
+            . ' -filter_complex ' . escapeshellarg($refs . 'concat=n=' . count($runFiles) . ':v=0:a=1[a]') . ' -map 0:v:0 -map [a] -c:v copy -c:a aac -b:a 128k';
+    } else {
+        $cmd = escapeshellarg($ff) . ' -nostdin -v error -y -i ' . escapeshellarg("$dir/video.mp4") . ' -i ' . escapeshellarg("$dir/.sound.aac")
+            . ' -map 0:v:0 -map 1:a:0 -c:v copy -c:a copy -bsf:a aac_adtstoasc';
+    }
+    @exec($cmd . ' -movflags +faststart ' . escapeshellarg("$dir/video.repaired.mp4") . ' 2>&1', $o, $rc);
     @unlink("$dir/.sound.aac");
+    foreach ($runFiles as $f) @unlink($f);
     $o = array_values(array_filter($o, function ($l) { return strpos($l, 'Number of bands') === false && strpos($l, 'channel element') === false; }));   // the old sound being read
     if ($rc !== 0 || !is_file("$dir/video.repaired.mp4")) { @unlink("$dir/video.repaired.mp4"); echo "Repair failed at step 2 (ffmpeg exit $rc): " . implode(' / ', array_slice($o, -3)) . "\n"; exit(1); }
     [$bad2, $frames2] = av_sound_error_count($ff, "$dir/video.repaired.mp4");
@@ -1318,6 +1331,27 @@ function av_adts_rebuild(string $ff, string $t, string $audio): ?string
     return $out;
 }
 
+/**
+ * The core sample rate of every frame. A recording can mix both kinds (one stretch HE-AAC, another plain AAC): an HE-AAC
+ * frame stands for 2048 samples (its core runs at half the rate), a plain one for 1024. Read from the frame times; at
+ * jumps (piece boundaries, gaps) a frame keeps the kind of the frame before it.
+ */
+function av_frame_cores(array $pts, int $rate, array $tb): array
+{
+    $n = count($pts);
+    $kind = array_fill(0, $n, null);
+    for ($i = 0; $i < $n - 1; $i++) {
+        $d = $tb[1] > 0 ? ($pts[$i + 1] - $pts[$i]) * $tb[0] * $rate / $tb[1] : $pts[$i + 1] - $pts[$i];
+        if (abs($d - 2048) <= 64) $kind[$i] = 'he'; elseif (abs($d - 1024) <= 32) $kind[$i] = 'lc';
+    }
+    $first = 'lc';
+    foreach ($kind as $k) if ($k !== null) { $first = $k; break; }
+    $prev = $first;
+    $out = [];
+    foreach ($kind as $k) { $prev = $k ?? $prev; $out[] = $prev === 'he' ? intdiv($rate, 2) : $rate; }
+    return $out;
+}
+
 /** The sound of a file (a piece, or a whole video.mp4) as ADTS with rebuilt headers; null when it can't be done. */
 function av_adts_from_file(string $ff, string $file, string $t): ?string
 {
@@ -1326,32 +1360,35 @@ function av_adts_from_file(string $ff, string $file, string $t): ?string
     @exec(escapeshellarg($ff) . ' -nostdin -v quiet -y -i ' . escapeshellarg($file) . ' -map 0:a:0 -c copy -f data ' . escapeshellarg("$t/araw") . ' 2>/dev/null');
     $raw = (string)@file_get_contents("$t/araw");
     @unlink("$t/araw");
-    $rate = 0; $ch = 2; $sizes = []; $durs = []; $tb = [1, 0];
+    $rate = 0; $ch = 2; $sizes = []; $pts = []; $tb = [1, 0];
     foreach ($info as $l) {
         if (preg_match('/^#tb 0: (\d+)\/(\d+)/', $l, $m)) $tb = [(int)$m[1], (int)$m[2]];
         elseif (preg_match('/^#sample_rate 0: (\d+)/', $l, $m)) $rate = (int)$m[1];
         elseif (preg_match('/^#channel_layout_name 0: (\w+)/', $l, $m)) $ch = $m[1] === 'mono' ? 1 : 2;
-        elseif (preg_match('/^0,\s*(-?\d+),\s*(-?\d+),\s*(\d+),\s*(\d+),/', $l, $m)) { $durs[] = (int)$m[3]; $sizes[] = (int)$m[4]; }
+        elseif (preg_match('/^0,\s*(-?\d+),\s*(-?\d+),\s*(\d+),\s*(\d+),/', $l, $m)) { $pts[] = (int)$m[1]; $sizes[] = (int)$m[4]; }
     }
-    if (!$rate || !$sizes || array_sum($sizes) !== strlen($raw)) return null;
-    $deltas = [];   // samples per frame, from the packet times (durations can be missing)
-    foreach ($info as $l) if (preg_match('/^0,\s*(-?\d+),/', $l, $m)) $deltas[] = (int)$m[1];
-    $step = count($deltas) > 1 ? $deltas[1] - $deltas[0] : (int)($durs[0] ?? 0);
-    $samples = $tb[1] > 0 ? (int)round($step * $tb[0] * $rate / $tb[1]) : $step;   // the times are in units of the time base
-    $core = $samples >= 2000 ? intdiv($rate, 2) : $rate;
-    $sfi = array_search($core, [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350], true);
-    if ($sfi === false) return null;
+    if (!$rate || !$sizes || array_sum($sizes) !== strlen($raw)) { $GLOBALS['avError'] = 'frames and data do not match'; return null; }
+    $cores = av_frame_cores($pts, $rate, $tb);
+    $GLOBALS['avMixed'] = count(array_unique($cores)) > 1;   // both kinds: an MP4 can describe only one, so the sound must be re-encoded
+    $sfis = [96000 => 0, 88200 => 1, 64000 => 2, 48000 => 3, 44100 => 4, 32000 => 5, 24000 => 6, 22050 => 7, 16000 => 8, 12000 => 9, 11025 => 10, 8000 => 11, 7350 => 12];
     $out = '';
     $pos = 0;
-    foreach ($sizes as $n) {
+    $runs = [];   // stretches of one kind: [ADTS bytes, ...] - decoded one by one when the sound must be re-encoded
+    foreach ($sizes as $i => $n) {
+        if ($i === 0 || $cores[$i] !== $cores[$i - 1]) $runs[] = '';
+        $sfi = $sfis[$cores[$i]] ?? null;
+        if ($sfi === null) { $GLOBALS['avError'] = 'unusual sample rate ' . $cores[$i]; return null; }
         $frame = substr($raw, $pos, $n);
         $pos += $n;
         // Frames that already carry an ADTS header: take it off first (7 bytes, 9 with a checksum).
         if ($n > 9 && ord($frame[0]) === 0xFF && (ord($frame[1]) & 0xF6) === 0xF0) $frame = substr($frame, (ord($frame[1]) & 1) ? 7 : 9);
         $len = strlen($frame) + 7;
-        $out .= chr(0xFF) . chr(0xF1) . chr((1 << 6) | ($sfi << 2) | (($ch >> 2) & 1)) . chr((($ch & 3) << 6) | (($len >> 11) & 3))
+        $adts = chr(0xFF) . chr(0xF1) . chr((1 << 6) | ($sfi << 2) | (($ch >> 2) & 1)) . chr((($ch & 3) << 6) | (($len >> 11) & 3))
             . chr(($len >> 3) & 0xFF) . chr((($len & 7) << 5) | 0x1F) . chr(0xFC) . $frame;
+        $out .= $adts;
+        $runs[count($runs) - 1] .= $adts;
     }
+    $GLOBALS['avRuns'] = $runs;
     return $out;
 }
 

@@ -76,3 +76,8 @@ check(filesize("$d/conversion.log") < 200000, 'flooded conversion log shortened'
 check(strpos($t, 'FIRST: what went wrong') === 0 && strpos($t, 'LAST line') !== false && strpos($t, 'left out by the recorder') !== false, 'its start, a note and its newest lines are kept');
 $h = fopen("$d/conversion.log", 'a'); fwrite($h, "after trim\n"); fclose($h);
 check(substr(file_get_contents("$d/conversion.log"), -11) === "after trim\n", 'ffmpeg goes on writing at the new end');
+
+// Rebuilding sound headers decides per frame: a recording can mix HE-AAC (2048 samples a frame) and plain AAC (1024).
+same(av_frame_cores([0, 2048, 4096, 6144, 7168, 8192, 9216], 44100, [1, 44100]), [22050, 22050, 22050, 44100, 44100, 44100, 44100], 'sound frames: HE-AAC then plain AAC');
+same(av_frame_cores([0, 1024, 90000, 91024], 44100, [1, 44100]), [44100, 44100, 44100, 44100], 'sound frames: a jump keeps the kind before it');
+same(av_frame_cores([0, 655360 * 2, 655360 * 4], 44100, [1, 28224000]), [22050, 22050, 22050], 'sound frames: times in another time base');
