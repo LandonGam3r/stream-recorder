@@ -4,6 +4,6 @@
 # Needs Python 3.11 or newer.
 yt-dlp[default]          # reads YouTube/Twitch links, captions, chat replay (with yt-dlp-ejs, which YouTube needs)
 faster-whisper==1.2.1    # speech recognition on your PC
-av==18.1.1               # pictures from the video (PyAV; 19 needs Python 3.12)
+av==19.0.2               # pictures from the video (PyAV; 19 needs Python 3.12)
 Pillow==13.0.0           # resizes the pictures
 keyring==25.7.0          # keeps your Claude API key in Windows Credential Manager / macOS Keychain
