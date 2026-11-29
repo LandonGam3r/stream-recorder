@@ -2,6 +2,10 @@
 
 This is the story of Stream Recorder from the first idea to version 2.0.0: less than two weeks in November 2026, built by Landon together with Claude (Anthropic's AI) in one long working session. Landon decided what to build and tested every version on his own server; Claude wrote the code, the tests and the documentation. Private details (server addresses, accounts, keys) are left out.
 
+## Why this project exists
+
+Stream Recorder is two things. It is a tool Landon uses every day. It is also an experiment: how far can you get when an entire application is built with an AI, here Claude? Not a demo or a toy, but software held to professional standards: secure by default, tested, documented, maintained, and with far more functionality than a tool like this would normally get. Every feature, from relay recording on a cheap web host to AI summaries and face-cam Shorts, is part of finding out where that limit is.
+
 ## The idea
 
 Landon wanted every stream of a few Twitch streamers recorded, with the chat, without leaving a PC on day and night. What he did have was a cheap shared web host: PHP, a cron job, a few gigabytes, and the usual limits. So the question was: can a shared web host record live video?
