@@ -34,12 +34,6 @@ Once the recorder ran reliably, Landon used it every day and every use brought i
 - **1.6–1.7: AI summaries with Claude.** The server sends what was said, the chat and a picture every few minutes to Anthropic's batch API (half price, and no long-running process, which the host wouldn't allow anyway). The very first real summary cost 12.5 cents with the larger model; with the small model it's well under a cent. 1.7 found why downloads to the PC got slower and slower: Chrome copies the whole file every time something is added, so at 20 GB every save copied 20 GB. The video is now saved in pieces and joined once.
 - **1.8: the summary tool for any link.** A PC tool that summarises any YouTube or Twitch link. Then came the graphics card saga: five fix releases (1.8.2–1.8.6) for YouTube's formats, a library that dropped an option, NVIDIA libraries Windows couldn't find, and finally the discovery that Landon's card was simply too old for the speech engine. The tool now recognises such cards and goes straight to the processor.
 
-## A counter that wasn't built
-
-On 28 November, with version 2 almost done, Landon wondered whether anybody was using Stream Recorder at all; GitHub showed no activity yet. He asked whether a small, hidden tick could show that someone had switched it on. Claude advised against hiding it: people run the recorder on their own servers, a public repository gets read, and a secret signal home would cost exactly the trust the project depends on (in the EU it could also count as personal data). It offered an honest alternative instead: a random install ID and a daily signal to Landon's own server, disclosed in the docs and easy to switch off.
-
-Landon chose neither. People who don't want to be known would make sure they stay unknown anyway, he said, so he'd rather assume the tool is used than scare anyone with tracking features. That's why the README says *No tracking of any kind*. Interest shows up the honest way instead: stars, release downloads and GitHub's own traffic page.
-
 ## Planning version 2 (27 November)
 
 Version 2 was planned as six phases, each built, tested and approved before the next. Just as important was the list of things *not* to build: Discord bots, podcasts, following raids, push notifications, cloud archives, viewer accounts. Docker was allowed only if it stayed in one tidy folder.
@@ -66,6 +60,12 @@ The stand-ins were faithful, but the real internet had moved on:
 Then Kick chat came in, YouTube recorded, and the keys were back.
 
 **2.0.0 was released on 28 November**, six days after 1.0.0: 22 releases in all.
+
+## A counter that wasn't built
+
+On 28 November, with version 2 almost done, Landon wondered whether anybody was using Stream Recorder at all; GitHub showed no activity yet. He asked whether a small, hidden tick could show that someone had switched it on. Claude advised against hiding it: people run the recorder on their own servers, a public repository gets read, and a secret signal home would cost exactly the trust the project depends on (in the EU it could also count as personal data). It offered an honest alternative instead: a random install ID and a daily signal to Landon's own server, disclosed in the docs and easy to switch off.
+
+Landon chose neither. People who don't want to be known would make sure they stay unknown anyway, he said, so he'd rather assume the tool is used than scare anyone with tracking features. That's why the README says *No tracking of any kind*. Interest shows up the honest way instead: stars, release downloads and GitHub's own traffic page.
 
 ## How it was made
 
