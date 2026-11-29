@@ -2323,7 +2323,13 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .livename { display: flex; gap: 10px; align-items: center; }
   .livebadge, .slive { color: #fff; background: #e5484d; border-radius: 99px; padding: 2px 8px; font-size: 11px; font-weight: 700; }
   .minialerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
-  .minialerts li { display: flex; gap: 8px; align-items: baseline; }
+  .minialerts li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+  .minialerts li:first-child { border-top: 0; }
+  .minialerts .mtxt { flex: 1 1 auto; min-width: 0; }
+  .minialerts .mtop { display: flex; gap: 7px; align-items: center; font-size: 13.5px; }
+  .minialerts .mtop b { font-weight: 600; } .minialerts .mtop .muted { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .minialerts .mdetail { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .minialerts .mwhen { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; align-self: flex-start; padding-top: 2px; }
   .minialerts .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
   .minialerts .dot.warning { background: var(--warn); } .minialerts .dot.success { background: var(--ok); }
   .avatar { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; overflow: hidden; flex: none; color: #0e0f13; font-weight: 700; background: #2c2f3d; }
@@ -4107,7 +4113,25 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
     const am = $('#alertsMini'); am.replaceChildren();
     const ab = el('div', 'panel'); const ah = el('div', 'panelhead'); ah.append(el('b', null, 'Alerts' + (freshAlerts ? ' · ' + freshAlerts + ' new' : ''))); const al = el('a', null, 'All ' + data.alerts.length); al.href = '#alerts'; ah.append(al); ab.append(ah);
     const ul = el('ul', 'minialerts');
-    data.alerts.slice(0, 6).forEach(a => { const li = el('li'); li.append(el('span', 'dot ' + a.level), el('span', null, a.subject.replace(/^\[Recorder\]\s*/, '')), el('span', 'muted small', ' ' + (a.time || '').slice(5, 16))); ul.append(li); });
+    data.alerts.slice(0, 6).forEach(a => {
+      // "Summary ready: <title>" / "<name> streamed: <title>": what happened on top, the title below it on one line.
+      const subj = a.subject.replace(/^\[Recorder\]\s*/, '');
+      const ch = data.channels.find(c => c.name === a.channel);
+      const m = /^(.*?): (.+)$/.exec(subj);
+      let what = m ? m[1] : subj, detail = m ? m[2] : '';
+      if (/ streamed$/.test(what)) what = 'Stream recorded';
+      const li = el('li'); li.title = subj;
+      const pic = ch ? avatar(ch, 30) : el('span', 'dot ' + a.level);
+      const txt = el('div', 'mtxt');
+      const top = el('div', 'mtop'); top.append(el('span', 'dot ' + a.level), el('b', null, what));
+      if (ch) top.append(el('span', 'muted', shortName(ch)));
+      txt.append(top);
+      if (detail) txt.append(el('div', 'mdetail', detail));
+      const t = (a.time || '').replace(' ', 'T'), d = new Date(t);
+      const when = el('span', 'mwhen', isNaN(d) ? (a.time || '').slice(5, 16)
+        : (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      li.append(pic, txt, when); ul.append(li);
+    });
     if (!data.alerts.length) ab.append(el('p', 'muted', 'No alerts.')); else ab.append(ul);
     am.append(ab);
   }

@@ -190,6 +190,10 @@ function youtube_live(string $name, int &$code = 0): ?array
     }
     $vd = $pr['videoDetails'] ?? [];
     $ps = $pr['playabilityStatus'] ?? [];
+    // The page's title is the live video's title; the channel's own name is the video's author.
+    $author = trim((string)($vd['author'] ?? $pr['microformat']['playerMicroformatRenderer']['ownerChannelName'] ?? ''));
+    if ($author !== '') $out['display'] = $author;
+    $out['viewers'] = youtube_viewers_from_html($html);
     $lb = $pr['microformat']['playerMicroformatRenderer']['liveBroadcastDetails'] ?? [];
     $out['video_id'] = (string)($vd['videoId'] ?? '');
     $out['title'] = (string)($vd['title'] ?? '');
@@ -201,6 +205,18 @@ function youtube_live(string $name, int &$code = 0): ?array
     $out['blocked'] = ($ps['status'] ?? '') === 'LOGIN_REQUIRED';
     $out['reason'] = (string)($ps['reason'] ?? '');
     return $out;
+}
+
+/** "1,234 watching now" on a YouTube live page, as a number; null when the page doesn't say. */
+function youtube_viewers_from_html(string $html): ?int
+{
+    if (preg_match('/"viewCount":\{"runs":\[\{"text":"([\d.,\s\x{00a0}\x{202f}]+)"\},\{"text":" ?watching/u', $html, $m)
+        || preg_match('/"viewCount":\{"simpleText":"([\d.,\s\x{00a0}\x{202f}]+) watching/u', $html, $m)) {
+        $n = preg_replace('/\D/', '', $m[1]);
+        return $n === '' ? null : (int)$n;
+    }
+    if (strpos($html, 'watching now') !== false && preg_match('/"originalViewCount":"(\d+)"/', $html, $m)) return (int)$m[1];
+    return null;
 }
 
 // ------------------------------------------------------------------ chat: Kick (Pusher WebSocket)
@@ -476,7 +492,7 @@ function platform_stream_info(array $P)
             $GLOBALS['platformHls'] = $y['hls'];
             $GLOBALS['platformVideo'] = (string)$y['video_id'];
             $stream = ['id' => preg_replace('/[^A-Za-z0-9_-]/', '', $y['video_id']) ?: '0', 'title' => clean_text($y['title']),
-                'createdAt' => $y['started'] ?: date('c'), 'game' => ['name' => '']];
+                'createdAt' => $y['started'] ?: date('c'), 'game' => ['name' => ''], 'viewers' => $y['viewers'] ?? null];
         }
         return ['exists' => true, 'display' => mb_substr($display, 0, 40) ?: $P['name'], 'stream' => $stream];
     }
@@ -512,7 +528,7 @@ function platform_playlist(array $P, string &$chosen = '', bool $fresh = false):
     $code = 0;
     $m = http_request($master, null, ['User-Agent: ' . PLATFORM_UA], 10, $code);
     if ($m === null || $code !== 200) return null;
-    if (strpos($m, '#EXT-X-STREAM-INF') === false) { $chosen = 'source'; return $master; } // already a media playlist
+    if (strpos($m, '#EXT-X-STREAM-INF') === false) { $chosen = ($master === ($y ?? null) && !empty($GLOBALS['ytdlpQuality'])) ? $GLOBALS['ytdlpQuality'] : 'source'; return $master; } // already a media playlist
     $url = pick_variant($m, $chosen);
     if ($url !== null && !preg_match('#^https?://#', $url)) $url = substr($master, 0, (int)strrpos(strtok($master, '?'), '/') + 1) . $url;
     if (!empty($GLOBALS['hlsAudio']) && !preg_match('#^https?://#', $GLOBALS['hlsAudio'])) $GLOBALS['hlsAudio'] = hls_abs_url($GLOBALS['hlsAudio'], $master);
@@ -605,6 +621,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     $c = json_decode((string)@file_get_contents($cache), true) ?: [];
     if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url']) && ($c[$videoId]['v'] ?? 0) >= 3) {   // v3: sound too
         $GLOBALS['hlsAudio'] = $c[$videoId]['audio'] ?? null;
+        $GLOBALS['ytdlpQuality'] = $c[$videoId]['q'] ?? '';
         return $c[$videoId]['url'];
     }
     if (!empty($c[$videoId]['failed']) && $c[$videoId]['failed'] > time() - 300) {   // don't retry every few seconds
@@ -657,7 +674,7 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
             $h = -1000000;
         }
         elseif (($f['acodec'] ?? '') === 'none') $h -= 100000;   // picture without sound: only when there is nothing with sound
-        if ($h > $bestH || $url === '') { $bestH = $h; $url = (string)$f['url']; }
+        if ($h > $bestH || $url === '') { $bestH = $h; $url = (string)$f['url']; $q = ($f['height'] ?? 0) ? $f['height'] . 'p' . (($f['fps'] ?? 0) > 30 ? (int)$f['fps'] : '') : ''; }
     }
     // Picture and sound only as separate streams: the recorder records both and joins them piece by piece.
     $separate = $url !== '' && $bestH < -50000 && $bestH > -150000 && $audio !== '';
@@ -675,7 +692,8 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
         @file_put_contents($cache, json_encode($c));
         return null;
     }
-    $c[$videoId] = ['at' => time(), 'url' => $url, 'audio' => $GLOBALS['hlsAudio'], 'v' => 3];
+    $GLOBALS['ytdlpQuality'] = $q ?? '';
+    $c[$videoId] = ['at' => time(), 'url' => $url, 'audio' => $GLOBALS['hlsAudio'], 'q' => $GLOBALS['ytdlpQuality'], 'v' => 3];
     @file_put_contents($cache, json_encode($c));
     return $url;
 }

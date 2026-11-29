@@ -100,3 +100,9 @@ if (isset($bin) && is_file("$bin/fake-yt-dlp") && ytdlp_kind_of("$bin/fake-yt-dl
     check(strpos((string)$GLOBALS['ytdlpProblem'], 'unsupported version of Python') !== false, 'yt-dlp failing: Python\'s own reason is shown');
     @unlink(RECORDINGS_DIR . '/.ytdlp_hls.json');
 }
+
+// YouTube's "watching now" count on a live page.
+same(youtube_viewers_from_html('..."viewCount":{"runs":[{"text":"1,234"},{"text":" watching now"}]},"isLive":true...'), 1234, 'YouTube viewers (runs)');
+same(youtube_viewers_from_html('..."viewCount":{"simpleText":"56 watching now"}...'), 56, 'YouTube viewers (simple text)');
+same(youtube_viewers_from_html('..."originalViewCount":"789"... 1 watching now'), 789, 'YouTube viewers (original count)');
+same(youtube_viewers_from_html('..."viewCount":{"simpleText":"12,345 views"}...'), null, 'a video\'s total views are not viewers');
