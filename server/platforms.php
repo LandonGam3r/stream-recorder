@@ -190,6 +190,10 @@ function youtube_live(string $name, int &$code = 0): ?array
     }
     $vd = $pr['videoDetails'] ?? [];
     $ps = $pr['playabilityStatus'] ?? [];
+    // The page's title is the live video's title; the channel's own name is the video's author.
+    $author = trim((string)($vd['author'] ?? $pr['microformat']['playerMicroformatRenderer']['ownerChannelName'] ?? ''));
+    if ($author !== '') $out['display'] = $author;
+    $out['viewers'] = youtube_viewers_from_html($html);
     $lb = $pr['microformat']['playerMicroformatRenderer']['liveBroadcastDetails'] ?? [];
     $out['video_id'] = (string)($vd['videoId'] ?? '');
     $out['title'] = (string)($vd['title'] ?? '');
@@ -201,6 +205,18 @@ function youtube_live(string $name, int &$code = 0): ?array
     $out['blocked'] = ($ps['status'] ?? '') === 'LOGIN_REQUIRED';
     $out['reason'] = (string)($ps['reason'] ?? '');
     return $out;
+}
+
+/** "1,234 watching now" on a YouTube live page, as a number; null when the page doesn't say. */
+function youtube_viewers_from_html(string $html): ?int
+{
+    if (preg_match('/"viewCount":\{"runs":\[\{"text":"([\d.,\s\x{00a0}\x{202f}]+)"\},\{"text":" ?watching/u', $html, $m)
+        || preg_match('/"viewCount":\{"simpleText":"([\d.,\s\x{00a0}\x{202f}]+) watching/u', $html, $m)) {
+        $n = preg_replace('/\D/', '', $m[1]);
+        return $n === '' ? null : (int)$n;
+    }
+    if (strpos($html, 'watching now') !== false && preg_match('/"originalViewCount":"(\d+)"/', $html, $m)) return (int)$m[1];
+    return null;
 }
 
 // ------------------------------------------------------------------ chat: Kick (Pusher WebSocket)
@@ -364,9 +380,20 @@ function youtube_chat_connect(string $videoId): ?array
     if ($html === null || $code !== 200) { logmsg("YouTube chat: page not available (HTTP $code)"); return null; }
     $key = preg_match('/"INNERTUBE_API_KEY"\s*:\s*"([A-Za-z0-9_-]+)"/', $html, $m) ? $m[1] : '';
     $ver = preg_match('/"INNERTUBE_CONTEXT_CLIENT_VERSION"\s*:\s*"([0-9.]+)"/', $html, $m) ? $m[1] : '2.20261101.00.00';
-    $cont = preg_match('/"continuation"\s*:\s*"([A-Za-z0-9_%-]{20,})"/', $html, $m) ? $m[1] : '';
+    $cont = youtube_chat_continuation($html);
     if ($key === '' || $cont === '') { logmsg('YouTube chat: could not read the chat page (chat off, or YouTube refuses this server)'); return null; }
+    if (empty($GLOBALS['ytChatLogged'])) { $GLOBALS['ytChatLogged'] = 1; logmsg('YouTube chat connected' . (strpos($html, '"Live chat"') !== false ? ' (Live chat: all messages)' : '')); }
     return ['proto' => 'ytpoll', 'key' => $key, 'ver' => $ver, 'cont' => $cont, 'next' => microtime(true), 'fails' => 0];
+}
+
+/**
+ * Where reading the chat starts. The chat page opens in "Top chat", which leaves out part of the messages;
+ * its menu also offers "Live chat" (all messages), which is what a recording should have.
+ */
+function youtube_chat_continuation(string $html): string
+{
+    if (preg_match('/"title"\s*:\s*"Live chat"[^{}]{0,200}?"continuation"\s*:\s*\{\s*"reloadContinuationData"\s*:\s*\{\s*"continuation"\s*:\s*"([A-Za-z0-9_%-]{20,})"/', $html, $m)) return $m[1];
+    return preg_match('/"continuation"\s*:\s*"([A-Za-z0-9_%-]{20,})"/', $html, $m) ? $m[1] : '';
 }
 
 /** Waits up to $timeout seconds; when YouTube's next poll is due, asks it for new chat. */
@@ -476,7 +503,7 @@ function platform_stream_info(array $P)
             $GLOBALS['platformHls'] = $y['hls'];
             $GLOBALS['platformVideo'] = (string)$y['video_id'];
             $stream = ['id' => preg_replace('/[^A-Za-z0-9_-]/', '', $y['video_id']) ?: '0', 'title' => clean_text($y['title']),
-                'createdAt' => $y['started'] ?: date('c'), 'game' => ['name' => '']];
+                'createdAt' => $y['started'] ?: date('c'), 'game' => ['name' => ''], 'viewers' => $y['viewers'] ?? null];
         }
         return ['exists' => true, 'display' => mb_substr($display, 0, 40) ?: $P['name'], 'stream' => $stream];
     }
@@ -500,6 +527,7 @@ function platform_playlist(array $P, string &$chosen = '', bool $fresh = false):
         $list = array_values(array_filter([$y, $master]));
         if (count($list) > 1 && $skip % 2 === 1) $list = array_reverse($list);
         $master = $list[0] ?? '';
+        if ($master !== $y) $GLOBALS['hlsAudio'] = null;   // the page's playlist: pick_variant finds its sound track, if separate
         if ($y === null && empty($GLOBALS['ytdlpHint'])) {
             $GLOBALS['ytdlpHint'] = 1;
             if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg($master !== ''
@@ -511,9 +539,10 @@ function platform_playlist(array $P, string &$chosen = '', bool $fresh = false):
     $code = 0;
     $m = http_request($master, null, ['User-Agent: ' . PLATFORM_UA], 10, $code);
     if ($m === null || $code !== 200) return null;
-    if (strpos($m, '#EXT-X-STREAM-INF') === false) { $chosen = 'source'; return $master; } // already a media playlist
+    if (strpos($m, '#EXT-X-STREAM-INF') === false) { $chosen = ($master === ($y ?? null) && !empty($GLOBALS['ytdlpQuality'])) ? $GLOBALS['ytdlpQuality'] : 'source'; return $master; } // already a media playlist
     $url = pick_variant($m, $chosen);
     if ($url !== null && !preg_match('#^https?://#', $url)) $url = substr($master, 0, (int)strrpos(strtok($master, '?'), '/') + 1) . $url;
+    if (!empty($GLOBALS['hlsAudio']) && !preg_match('#^https?://#', $GLOBALS['hlsAudio'])) $GLOBALS['hlsAudio'] = hls_abs_url($GLOBALS['hlsAudio'], $master);
     return $url;
 }
 
@@ -532,6 +561,7 @@ function find_ytdlp(): ?string
     static $found = false;
     if ($found !== false) return $found;
     $found = null;
+    if (defined('YTDLP') && !YTDLP) { $GLOBALS['ytdlpProblem'] = 'yt-dlp is switched off (YTDLP = false in config.php)'; return null; }
     if (!function_exists('exec_available') || !exec_available()) { $GLOBALS['ytdlpProblem'] = 'PHP exec() is not available'; return null; }
     $base = __DIR__;
     foreach (array_filter([defined('YTDLP_PATH') ? (string)YTDLP_PATH : '', "$base/bin/yt-dlp", '/usr/local/bin/yt-dlp', '/usr/bin/yt-dlp']) as $c) {
@@ -539,6 +569,57 @@ function find_ytdlp(): ?string
     }
     if (!$found) $GLOBALS['ytdlpProblem'] = 'no yt-dlp at bin/yt-dlp - see docs/platforms.md';
     return $found;
+}
+
+/**
+ * Which kind of yt-dlp file it is: 'python' (the "yt-dlp" release file, a Python zip app), 'onefile' (yt-dlp_linux:
+ * a program that unpacks itself every time it starts) or 'program' (any other program, e.g. one installed by the system).
+ */
+function ytdlp_kind(): ?string
+{
+    $f = find_ytdlp();
+    return $f === null ? null : ytdlp_kind_of($f);
+}
+
+function ytdlp_kind_of(string $f): string
+{
+    $head = (string)@file_get_contents($f, false, null, 0, 4096);
+    if (strncmp($head, '#!', 2) === 0 && strpos((string)@file_get_contents($f, false, null, 0, 65536), "PK\x03\x04") !== false) return 'python';
+    if (strncmp($head, "\x7FELF", 4) === 0) {
+        // PyInstaller one-file programs carry their packed Python at the end ("MEI" cookie).
+        $size = (int)@filesize($f);
+        $tail = (string)@file_get_contents($f, false, null, max(0, $size - 4096));
+        if (strpos($tail, "MEI\x0C\x0B\x0A\x0B\x0E") !== false) return 'onefile';
+    }
+    return 'program';
+}
+
+/** A Python 3.11+ to run the "yt-dlp" zip app with (YTDLP_PYTHON, then the usual places), or null. */
+function ytdlp_python(): ?string
+{
+    static $py = false;
+    if ($py !== false) return $py;
+    $py = null;
+    $list = defined('YTDLP_PYTHON') && YTDLP_PYTHON !== '' ? [(string)YTDLP_PYTHON] : [];
+    foreach (array_merge(glob('/opt/alt/python3*/bin/python3*') ?: [], ['/usr/local/bin/python3', '/usr/bin/python3.13', '/usr/bin/python3.12', '/usr/bin/python3.11', '/usr/bin/python3.10', '/usr/bin/python3']) as $c) {
+        if (preg_match('#/python3(\.\d+)?$#', $c)) $list[] = $c;
+    }
+    // The one set in config.php if it works, else the newest (yt-dlp drops old Python versions as they reach their end of life).
+    $seen = [];
+    $best = -1;
+    foreach ($list as $i => $c) {
+        $c = realpath($c) ?: $c;
+        if (isset($seen[$c]) || !@is_file($c) || !@is_executable($c)) continue;
+        $seen[$c] = 1;
+        $out = [];
+        @exec(escapeshellarg($c) . ' -c ' . escapeshellarg('import sys, ssl; print("%d.%d" % sys.version_info[:2])') . ' 2>/dev/null', $out);
+        if (!preg_match('/^3\.(\d+)$/', trim($out[0] ?? ''), $m) || (int)$m[1] < 11) continue;
+        if ($i === 0 && defined('YTDLP_PYTHON') && YTDLP_PYTHON !== '') { $py = $c; return $py; }
+        if ((int)$m[1] > $best) { $best = (int)$m[1]; $py = $c; }
+    }
+    if ($py !== null) return $py;
+    $GLOBALS['ytdlpProblem'] = 'the "yt-dlp" file needs Python 3.11 or newer, and none was found (set YTDLP_PYTHON in config.php)';
+    return null;
 }
 
 /** A working HLS address for a live YouTube video from yt-dlp, cached for 2 hours per video; null without yt-dlp or on failure. */
@@ -549,19 +630,34 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     if (!$yt) return null;
     $cache = (defined('RECORDINGS_DIR') ? RECORDINGS_DIR : sys_get_temp_dir()) . '/.ytdlp_hls.json';
     $c = json_decode((string)@file_get_contents($cache), true) ?: [];
-    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url'])) return $c[$videoId]['url'];
+    if (!$fresh && ($c[$videoId]['at'] ?? 0) > time() - 7200 && !empty($c[$videoId]['url']) && ($c[$videoId]['v'] ?? 0) >= 4) {   // v4: sound and quality
+        $GLOBALS['hlsAudio'] = $c[$videoId]['audio'] ?? null;
+        $GLOBALS['ytdlpQuality'] = $c[$videoId]['q'] ?? '';
+        return $c[$videoId]['url'];
+    }
     if (!empty($c[$videoId]['failed']) && $c[$videoId]['failed'] > time() - 300) {   // don't retry every few seconds
         $GLOBALS['ytdlpProblem'] = 'yt-dlp failed a moment ago (' . ($c[$videoId]['why'] ?? '?') . ') - trying again in a few minutes';
         return null;
     }
     $bin = dirname($yt);
-    // yt-dlp_linux unpacks itself into a temporary folder and runs from there. Shared hosts often forbid running
-    // programs from /tmp ("failed to map segment from shared object"), so give it a folder of its own.
+    $kind = ytdlp_kind();
+    $run = escapeshellarg($yt);
+    if ($kind === 'python') {
+        // The "yt-dlp" release file: a Python zip app, run by the server's Python (nothing is unpacked).
+        $py = ytdlp_python();
+        if ($py === null) { if (function_exists('logmsg') && !empty($GLOBALS['logFile']) && empty($GLOBALS['ytdlpPyLogged'])) { $GLOBALS['ytdlpPyLogged'] = 1; logmsg('yt-dlp: ' . $GLOBALS['ytdlpProblem']); } return null; }
+        $run = escapeshellarg($py) . ' ' . escapeshellarg($yt);
+    } elseif ($kind === 'onefile' && empty($GLOBALS['ytdlpOnefileLogged']) && function_exists('logmsg') && !empty($GLOBALS['logFile'])) {
+        $GLOBALS['ytdlpOnefileLogged'] = 1;
+        logmsg('yt-dlp: this is the yt-dlp_linux file, which unpacks itself every time it runs - shared hosts\' security scanners can report that as a suspicious process. Use the file called "yt-dlp" instead (docs/platforms.md).');
+    }
+    // Its own folder for temporary files and its home (yt-dlp_linux unpacks itself there: hosts often forbid running
+    // programs from /tmp). Python's yt-dlp only uses it for small temporary files.
     $tmp = "$bin/.tmp";
     if (!is_dir($tmp)) @mkdir($tmp, 0700, true);
     $cmd = 'PATH=' . escapeshellarg("$bin:/usr/local/bin:/usr/bin:/bin") . ' HOME=' . escapeshellarg($tmp)
         . ' TMPDIR=' . escapeshellarg($tmp) . ' XDG_CACHE_HOME=' . escapeshellarg($tmp)
-        . (@is_executable('/usr/bin/timeout') ? ' /usr/bin/timeout 90 ' : ' ') . escapeshellarg($yt)
+        . (@is_executable('/usr/bin/timeout') ? ' /usr/bin/timeout 90 ' : (@is_executable('/bin/timeout') ? ' /bin/timeout 90 ' : ' ')) . $run
         . ' --no-config --no-cache-dir --no-playlist --ignore-no-formats-error --dump-single-json'
         . ' ' . escapeshellarg("https://www.youtube.com/watch?v=$videoId") . ' 2> ' . escapeshellarg("$tmp/stderr.txt");
     $out = [];
@@ -572,26 +668,50 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     $j = json_decode(implode("\n", $out), true);
     $url = '';
     $bestH = -1;
+    $audio = '';
+    $bestA = -1.0;
     $cap = defined('QUALITY') && preg_match('/^(\d{3,4})p/', (string)QUALITY, $qm) ? (int)$qm[1] : 0;   // e.g. 480p30: at most 480 lines
     foreach ((array)($j['formats'] ?? []) as $f) {
         if (strpos((string)($f['protocol'] ?? ''), 'm3u8') === false || !preg_match('#^https://#', (string)($f['url'] ?? ''))) continue;
         $h = (int)($f['height'] ?? 0);
         if ($cap && $h > $cap) $h = -2 - $h / 10000;    // above the wanted quality: only if nothing else (the smallest then)
-        if (($f['vcodec'] ?? '') === 'none') $h = -1000;   // sound only: last choice
-        if ($h > $bestH || $url === '') { $bestH = $h; $url = (string)$f['url']; }
+        if (($f['vcodec'] ?? '') === 'none') {   // sound only: last choice as the video, but kept as the sound track
+            // Plain AAC (mp4a.40.2) first: it travels inside the recording's pieces without trouble and sounds better than
+            // YouTube's low-rate HE-AAC (mp4a.40.5/29). Then the highest bitrate (often not given for live streams).
+            $ac = (string)($f['acodec'] ?? '');
+            $abr = (preg_match('/^mp4a\.40\.2$/', $ac) ? 1e6 : (preg_match('/^mp4a\.40\.(5|29)$/', $ac) ? 0 : 5e5))
+                + (float)($f['abr'] ?? $f['tbr'] ?? 0) + (preg_match('#/itag/234/#', (string)$f['url']) ? 1 : 0);
+            if ($abr > $bestA) { $bestA = $abr; $audio = (string)$f['url']; }
+            $h = -1000000;
+        }
+        elseif (($f['acodec'] ?? '') === 'none') $h -= 100000;   // picture without sound: only when there is nothing with sound
+        if ($h > $bestH || $url === '') { $bestH = $h; $url = (string)$f['url']; $q = ($f['height'] ?? 0) ? $f['height'] . 'p' . (($f['fps'] ?? 0) > 30 ? (int)$f['fps'] : '') : ''; }
     }
+    // Picture and sound only as separate streams: the recorder records both and joins them piece by piece.
+    $separate = $url !== '' && $bestH < -50000 && $bestH > -150000 && $audio !== '';
+    $GLOBALS['hlsAudio'] = $separate ? $audio : null;
     foreach (array_keys($c) as $k) if (($c[$k]['at'] ?? $c[$k]['failed'] ?? 0) < time() - 86400) unset($c[$k]);
     if ($url === '') {
         // Say why: yt-dlp's own errors and warnings (no JavaScript runtime, bot check, ...), the most telling first.
         usort($err, function ($a, $b) { return (int)(strpos($b, 'ERROR') === 0) - (int)(strpos($a, 'ERROR') === 0); });
-        $why = $err ? implode(' / ', array_slice(array_unique($err), 0, 3)) : ($j ? 'no live video formats' : 'no answer (exit ' . $rc . ')');
+        // No ERROR line (e.g. Python itself failed): the last lines it wrote say why.
+        $tail = array_slice(array_values(array_filter(array_map('trim', (array)@file($tmp . '/stderr.txt')))), -2);
+        $why = $err ? implode(' / ', array_slice(array_unique($err), 0, 3)) : ($j ? 'no live video formats' : 'no answer (exit ' . $rc . ')' . ($tail ? ': ' . implode(' / ', $tail) : ''));
         $GLOBALS['ytdlpProblem'] = 'yt-dlp failed: ' . clean_text(mb_substr($why, 0, 400));
         if (function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg($GLOBALS['ytdlpProblem']);
         $c[$videoId] = ['failed' => time(), 'why' => mb_substr($GLOBALS['ytdlpProblem'], 15, 300)];
         @file_put_contents($cache, json_encode($c));
         return null;
     }
-    $c[$videoId] = ['at' => time(), 'url' => $url];
+    $GLOBALS['ytdlpQuality'] = $q ?? '';
+    // Which qualities YouTube offered (as HLS, the kind the recorder can record): shows why a stream is recorded at what it is.
+    $offered = [];
+    foreach ((array)($j['formats'] ?? []) as $f) {
+        if (strpos((string)($f['protocol'] ?? ''), 'm3u8') !== false && ($f['vcodec'] ?? '') !== 'none' && ($f['height'] ?? 0)) $offered[(int)$f['height'] * 1000 + (int)($f['fps'] ?? 0)] = $f['height'] . 'p' . (($f['fps'] ?? 0) > 30 ? (int)$f['fps'] : '');
+    }
+    ksort($offered);
+    if ($offered && function_exists('logmsg') && !empty($GLOBALS['logFile'])) logmsg('YouTube offers ' . implode(', ', array_unique($offered)) . ' - recording ' . ($GLOBALS['ytdlpQuality'] ?: '?'));
+    $c[$videoId] = ['at' => time(), 'url' => $url, 'audio' => $GLOBALS['hlsAudio'], 'q' => $GLOBALS['ytdlpQuality'], 'v' => 4];
     @file_put_contents($cache, json_encode($c));
     return $url;
 }

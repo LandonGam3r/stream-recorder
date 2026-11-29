@@ -2,6 +2,10 @@
 
 This is the story of Stream Recorder from the first idea to version 2.0.0: less than two weeks in November 2026, built by Landon together with Claude (Anthropic's AI) in one long working session. Landon decided what to build and tested every version on his own server; Claude wrote the code, the tests and the documentation. Private details (server addresses, accounts, keys) are left out.
 
+## Why this project exists
+
+Stream Recorder is two things. It is a tool Landon uses every day. It is also an experiment: how far can you get when an entire application is built with an AI, here Claude? Not a demo or a toy, but software held to professional standards: secure by default, tested, documented, maintained, and with far more functionality than a tool like this would normally get. Every feature, from relay recording on a cheap web host to AI summaries and face-cam Shorts, is part of finding out where that limit is.
+
 ## The idea
 
 Landon wanted every stream of a few Twitch streamers recorded, with the chat, without leaving a PC on day and night. What he did have was a cheap shared web host: PHP, a cron job, a few gigabytes, and the usual limits. So the question was: can a shared web host record live video?
@@ -66,8 +70,28 @@ Then Kick chat came in, YouTube recorded, and the keys were back.
 - **Landon** set the direction, chose between options, and tested every version on his real server with real streams. His bug reports came with logs and screenshots, which made most fixes quick.
 - **Claude** wrote the code, built a test setup with stand-in servers, and kept the documentation in step with every change. By 2.0.0 there were about 250 automated checks, run on every commit.
 - **Nothing was built without a go.** Bigger changes started as a written plan with the decisions that needed making; small findings were fixed straight away.
+- **Speed.** Landon worked in software development ten years ago; he reckons a project like this would have taken him months back then.
 - **Plain language** in the dashboard and the docs: what something does and what to do about it, without jargon.
 
-## After 2.0.0
+## Version 2.1: a new look (28 November, evening)
 
-The same day, the dashboard got a new look for 2.1: pages instead of one long page, pictures of the streamers, preview pictures of recordings, a status page with the last 60 days, and Shorts with the streamer's face cam on top. See the [changelog](../CHANGELOG.md) for what came next.
+With 2.0.0 out, the dashboard had become one very long page. Landon asked for ideas, and Claude drew a few screens of a redesign first, as a canvas to react to: a home page with big buttons, a card per streamer with their picture, a page per streamer, and a status page like the ones big websites have. Landon approved it the same evening, with his own additions: the copyright line in the footer and the back-to-top button kept.
+
+2.1 brought:
+- **Pages** instead of one long page, each with its own address, so the browser's back button works.
+- **Streamer pictures and banners** from Twitch, Kick and YouTube, and a **preview picture** of every recording.
+- **A status page** with 60 days of history per part of the recorder, and the overall status in the header: *All Systems Operational*, or yellow and red with what's wrong.
+- **Shorts with the streamer's face cam on top** and the game below. Claude looks at one picture of the stream to find the face cam, once per streamer; you can redraw the box by hand on the streamer's page.
+- **This story**, linked from the README.
+
+Landon then tested the new design side by side with the old one and sent a list: the header should follow the drawn concept more closely, the alerts card was too small, Twitch pictures didn't load, a sentence still pointed at a list that had moved to a tab, the footer button was a few pixels off, the page jumped on every refresh and closed whatever you had opened, and *Write now* for the weekly digest seemed to do nothing. His logs also showed a YouTube recording without sound: YouTube had offered a sharper picture-only version, and the recorder took it. All of it was fixed the same evening.
+
+The sound took one more round. The next test recording came out silent again, and this time the log said why: YouTube sent that stream's picture and sound as two separate streams, with no version that had both. The recorder now fetches both and has ffmpeg join every five-second piece as it arrives, so everything after the recording stays the same. The same log showed a second problem: YouTube keeps the last 40 minutes of a stream available, and the recorder tried to fetch all of it in one go. While it did, the dashboard thought the recording had died and switching off took minutes. Catching up now happens in short bursts. The joined recordings then made the MP4 conversion fill its log at megabytes a minute: YouTube's sound pieces each restart their clock at zero, which the test pieces hadn't done. Each piece is now lined up at its own start, and a conversion log can't grow without limit anymore.
+
+The next recording converted fine but still played without sound, and the browser player stayed black. A one-minute sample from the server answered it: YouTube had sent its low-rate HE-AAC sound, and the frames had lost the description that tells a player what they are. Every decoder guessed and got it wrong. Giving each frame its description back made the sample play perfectly, in Chrome too. The recorder now prefers YouTube's plain AAC sound, checks the first piece of every recording and repairs the sound itself when needed. A repair command fixes recordings made before that. The first recording with good sound then showed one more thing: its chat ran after the video had ended. The chat was right; the video was wrong. YouTube keeps the last half hour or so of a stream available, the recorder started at the oldest piece, and it never caught up with the live point. Recordings now start live, unless the stream has only just begun. With that, YouTube recording worked end to end: picture, sound, chat in step, and a PC scan that understood every word.
+
+Then an email from the web host: its security scanner had found a "suspicious process" in the account, with a warning that the account could be suspended. It was yt-dlp, started by the recorder itself. The version recommended earlier unpacks itself into a folder and runs from there every time, and that morning's fix had moved where it unpacks, out of the folder where the host blocks running programs. To a scanner, that pattern looks like malware. Claude explained what had happened, owned the part its own fix had played, and laid out options without changing anything. Landon switched yt-dlp off and asked the host, who confirmed yt-dlp itself is fine. The recorder now uses the plain Python version of yt-dlp, which doesn't unpack anything; Setup check warns against the other one; and a setting switches yt-dlp off entirely. Two of the causes are typical of software in general: the Twitch pictures were read one level too deep in the answer, and the digest worked fine but found no streams in the week it was asked about, without telling anyone.
+
+Twitch and Kick needed nothing more; Landon tested them again and called them ready. **2.1.0 was released on 29 November.**
+
+From here on, this story is updated with every release. Next up is 2.2: the groundwork for maintaining the app for years, following a development framework Landon set up for all his projects, with one rule added along the way: experiments are free; the process is for what ships.

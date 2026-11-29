@@ -2,6 +2,44 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.1.0] - 2026-11-29
+
+A new look: the dashboard is now made of pages, with a status page and pictures of your streamers. Updating from 2.0: upload both folders; `server/home.php` is new.
+
+### Added
+- **Pages** instead of one long page: Home, Streamers, a page per streamer (tabs Recordings, Settings, Log), Search, Alerts, Status and Settings (AI, YouTube, Setup check, Account). Each has its own address, so back and bookmarks work ([dashboard.md](docs/dashboard.md#pages)).
+- **Home** with a greeting, the tiles, big buttons, who's live now, the newest alerts and Disk IO.
+- **Streamer pictures and banners** from Twitch, Kick and YouTube, refreshed once a day.
+- **Preview pictures** of recordings (a frame from the video) in the recordings list.
+- **Status page:** each part of the recorder now and over the last 60 days, with incidents from the alerts ([dashboard.md](docs/dashboard.md#status)).
+- **Face cam Shorts:** a Short can put the streamer's face cam on top and the game below. Claude finds the face cam once per streamer from one picture; you can draw it yourself on the streamer's Settings tab ([dashboard.md](docs/dashboard.md#face-cam-for-shorts)).
+- Footer with the copyright line and the back-to-top button on the right.
+- **Status in the header:** *All Systems Operational*, or yellow/red with what has trouble; click it for the status page. It replaces the Twitch token and cron chips.
+- **Weekly digest:** *This week so far*, and a line that says when Claude is writing a digest and what came of it (a week without recordings used to give no answer at all).
+
+### Changed
+- Less common actions of a recording (delete, keep video, scan, upload …) are under a **⋯** button; Play and Text stay visible.
+- Setup check is a settings page instead of a pop-up.
+- The menu is on the right and includes **Guides** and **Log out**; Log out asks first.
+- Home: *Live now* only shows while someone is live, across the whole width; the alerts sit next to Disk IO.
+- Refreshing every 10 seconds no longer moves the page or closes an alert's details.
+
+### Fixed
+- **YouTube recordings without sound.** YouTube also lists picture-only versions of a live stream, and the recorder picked the sharpest one. It now picks the best version with sound. Streams that YouTube only sends as separate picture and sound are recorded with both: each few-second piece is joined by ffmpeg while recording, lined up at the piece's start (YouTube's sound pieces restart their clock at 0, which at first made the MP4 conversion flood its log). Plain AAC sound is preferred over YouTube's low-rate HE-AAC, and the first piece of every recording is checked: sound that doesn't decode cleanly gets its description back (or is re-encoded), so a recording never ends up with sound no player can read. `php record.php --repair-sound <streamer>/<recording>` repairs a recording made by a 2.1 test build ([troubleshooting.md](docs/troubleshooting.md)). The PC scan of an older recording without sound now says plainly that there is nothing to scan.
+- **Chat translation stopped after a long scan.** On a 75-minute scan of a Russian stream, only 2 of about 100 chat messages were translated. When Chrome's translator fails, the scan page now makes a fresh one and tries again, and the outcome (how many were translated, and why not) is saved with the translation (`chat_translation.<language>.json`). To translate the chat of a scanned recording again, start the scan again with *also translate the chat* ticked: the speech is reused, only the chat is translated.
+- **YouTube recordings started 15–40 minutes behind the live stream.** The recorder began at the oldest piece YouTube still offered and never caught up, so the video didn't show what you watched and the chat came after the video's end. A recording now starts at the live point; a stream that started at most `CATCH_UP_MINUTES` (5) minutes ago is still recorded from its beginning.
+- **YouTube streamer names were the stream's title** (the live page's title), so alerts said "🔴LIVE | … streamed: 🔴LIVE | …". The channel's own name is used now.
+- **Recordings switched on during a long stream all got the stream's start as their name and date** (e.g. 01:12 for every recording of a broadcast that began at 01:12), so a new one could take a deleted one's name and overwrite your downloaded copy. Such recordings are now named and dated after their own start; the end-of-stream summary adds "Recorded from".
+- **The log lists the qualities YouTube offers** (as HLS, the kind the recorder records), e.g. "YouTube offers 144p, …, 1080p60 - recording 1080p60". 1440p and 4K that YouTube only shows in the browser (DASH) can't be recorded yet.
+- **YouTube chat** is read from "Live chat" (all messages) instead of YouTube's default "Top chat", which leaves part of them out. The log says when the chat is connected.
+- **Stream length** in the end-of-stream summary showed at most 24 hours (a 24/7 stream running for weeks said "01:15:47").
+- **YouTube viewer counts** were never read; they are now ("1,234 watching now" on the live page), every minute like Twitch and Kick.
+- **Home: the alerts card** shows what happened and the streamer on top, the title on one line below, and the time in its own column. The log names the YouTube quality it records (e.g. 1080p60) instead of "source".
+- **A conversion log could grow by megabytes a minute** when ffmpeg repeats a warning on every packet. Past 2 MB the recorder now keeps only its start and its newest lines.
+- **yt-dlp could trigger a host's security warning.** The recommended `yt-dlp_linux` file unpacks itself and runs from a folder in your account every time it starts, which a host's security scanner reported as a suspicious process. The recorder now runs the plain `yt-dlp` file with the server's Python instead (found by itself, or `YTDLP_PYTHON`), Setup check marks `yt-dlp_linux` red with what to do, and `YTDLP = false` switches yt-dlp off entirely. If yt-dlp ever hangs, it is stopped after 90 seconds on more servers.
+- **Catching up a long backlog froze the dashboard status.** YouTube can offer the last 40 minutes or more of a stream. The first run downloaded all of it in one go: meanwhile the streamer showed *No sign of life*, the next runs couldn't take over, chat wasn't read and switching off took minutes. The backlog is now fetched in short bursts in between all of that.
+- **Twitch profile pictures and banners** didn't load (the answer was read one level too deep). Streamers without a picture are tried again right away after updating.
+
 ## [2.0.0] - 2026-11-28
 
 The biggest update so far: more platforms, everything searchable, and much more from the AI summary. Updating from 1.x: upload both folders as usual; the new files are listed in [install-webserver.md](docs/install-webserver.md#updating). Your streamers, recordings, settings and keys stay as they are.
@@ -340,6 +378,7 @@ First public release.
 - **PC tools:** a stand-alone player and a YouTube folder uploader.
 - **Documentation** for web servers and local installs, configuration, security and troubleshooting.
 
+[2.1.0]: https://github.com/LandonGam3r/stream-recorder/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/LandonGam3r/stream-recorder/compare/v1.8.6...v2.0.0
 [1.8.6]: https://github.com/LandonGam3r/stream-recorder/compare/v1.8.5...v1.8.6
 [1.8.5]: https://github.com/LandonGam3r/stream-recorder/compare/v1.8.4...v1.8.5

@@ -37,6 +37,9 @@ Copy `server/config.example.php`.
 | `THUMBNAIL_FONT` | `''` | A bold `.ttf` font for the text on AI thumbnails. `''` = a common font of the server, or `thumbnail-font.ttf` next to `record.php`. |
 | `KICK_PUSHER_KEY` | built in | Only used if Kick offers its old chat service (Pusher) again and its key changes; normally the recorder asks Kick which chat service to use. |
 | `YTDLP_PATH` | `''` | Where yt-dlp is, if not in `bin/` next to `record.php`. Only for YouTube Live ([platforms.md](platforms.md#youtube-live)). |
+| `CATCH_UP_MINUTES` | `5` | A recording starts at the live point. When the stream started at most this many minutes ago, it is recorded from its beginning (YouTube keeps a long stretch available; Twitch and Kick only about 30 seconds). |
+| `YTDLP_PYTHON` | `''` | The Python (3.11 or newer) that runs the `yt-dlp` file. Empty = found by itself (`/opt/alt/python3*`, `/usr/bin/python3.x`). |
+| `YTDLP` | `true` | `false` = never run yt-dlp. YouTube Live then records the chat, and the video only when YouTube gives it without yt-dlp. |
 | `SCAN_WAIT_HOURS` | `24` | How long a YouTube upload waits for a PC scan you're asked about or running, without progress ([pc-scan.md](pc-scan.md)). |
 | `DEBUG` | `false` | Log every run, including routine offline checks and handovers. |
 

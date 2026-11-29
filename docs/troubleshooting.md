@@ -12,6 +12,10 @@ Start with the dashboard: the **Cron** chip, the **Alerts**, and each streamer's
 
 ## Common problems
 
+**A YouTube recording plays without sound (or the dashboard player stays black)**
+- Recordings made with the 2.1 test builds could store YouTube's HE-AAC sound without the description players need. Repair one in the cPanel Terminal, from the recorder folder: `php record.php --repair-sound <streamer folder>/<recording folder>` (for example `youtube-somechannel/2026-11-28_205509_abc`). Use the same PHP as in your cron line. The old file is kept as `video.before-repair.mp4`; delete it once the repaired one plays. It shows each step with the number of sound errors before and after. When a recording's sound changes kind halfway (for example two recording sessions of the same broadcast), the sound is re-encoded once as one AAC track; this takes a few minutes for a long recording.
+- New recordings check their sound on the first piece and fix it themselves; the streamer's log says what it did.
+
 **Cron chip red / nothing happens**
 - Check `last_run.txt`. If it's empty or old, the cron job doesn't run: check the command, and that the path to `record.php` is right.
 - If `cron_output.txt` shows `Parse error` / `unexpected '?'`, cron uses an old PHP. Use the full path to PHP 8 in the cron line.

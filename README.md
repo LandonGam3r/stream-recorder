@@ -24,12 +24,12 @@ Plain PHP, no database, no framework, no build step. Upload two folders and add 
 - **Chat included.** Chat is logged next to the video and replays in sync, also across ad breaks and stream hiccups.
 - **Gap repair.** Holes in a Twitch recording (an ad break, a missed piece, a late start) are filled from the stream's VOD before the MP4 is made.
 - **Lossless MP4.** Finished streams are converted to MP4 without re-encoding, in the background, at a speed your host can handle.
-- **Web dashboard.** Switch streamers on and off, see live status, alerts, disk IO and server processes, and play or delete recordings. *Setup check* tells you what your host can do and what's missing.
+- **Web dashboard.** A home page with what's going on, a page per streamer with their picture and recordings (with preview pictures), alerts, disk IO and a **status page** with the last 60 days of every part. *Setup check* tells you what your host can do and what's missing.
 - **Search everything.** One search over the chat, the spoken words, summaries, titles and bookmarks of every recording, with the moment one click away. Old video can be deleted by itself per streamer while the text stays searchable.
 - **Player with chat and moments.** Chat docked, in a separate window or on the video; raids, gift subs, hype bursts, the viewer curve and your own bookmarks on one strip. Search chat by name or text, preview pictures on the seek bar, movable subtitles. Downloads to your PC first for smooth playback, or streams.
 - **Text view.** Summary, spoken words, chat and moments of a stream as one readable page that opens instantly, even for long streams.
 - **Optional YouTube upload.** Upload finished streams per streamer, resumable for files of any size. *Moments* rules tag the title and description with timestamps. Any recording can also be uploaded by hand.
-- **AI summary of each stream (optional).** A written overview with a timeline and highlights, from what the streamer said, the chat and pictures from the video. Written by Claude (well under 1 cent per stream) or, free, by Chrome's built-in AI on your PC. With Claude it can also add YouTube chapters and a thumbnail, pick clips and cut them (or vertical Shorts), answer questions about a stream, check in on live streams and write a weekly digest ([details](docs/ai-summary.md)).
+- **AI summary of each stream (optional).** A written overview with a timeline and highlights, from what the streamer said, the chat and pictures from the video. Written by Claude (well under 1 cent per stream) or, free, by Chrome's built-in AI on your PC. With Claude it can also add YouTube chapters and a thumbnail, pick clips and cut them (or vertical Shorts with the streamer's face cam on top), answer questions about a stream, check in on live streams and write a weekly digest ([details](docs/ai-summary.md)).
 - **Subtitles and translation (optional).** A PC scan recognises what the streamer says, in the browser on your own graphics card: subtitles, translated subtitles and chat, and spoken-word moments ([details](docs/pc-scan.md)).
 - **Optional ad-free recording.** Uses your own Twitch login where your account is ad-free (subscriptions/Turbo).
 - **Built for shared hosting.** Works within short process lifetimes, disk IO limits, memory limits and blocked ports; [details](docs/how-it-works.md).
@@ -38,8 +38,8 @@ Plain PHP, no database, no framework, no build step. Upload two folders and add 
 | Player with chat and moments | Search all recordings |
 |---|---|
 | ![Player](docs/images/player.png) | ![Search](docs/images/search.png) |
-| **Text view** | **Streamer card** |
-| ![Text view](docs/images/text-view.png) | ![Streamer card](docs/images/streamer-card.png) |
+| **Text view** | **Streamer page** |
+| ![Text view](docs/images/text-view.png) | ![Streamer page](docs/images/streamer-card.png) |
 
 ## Quick start
 
@@ -82,7 +82,7 @@ Everything included (ffmpeg, fonts), dashboard on http://localhost:8080. → [do
 | [Install locally](docs/install-local.md) | The start script, running it permanently, options |
 | [Configuration](docs/configuration.md) | Every setting of the recorder and the dashboard |
 | [Install in Docker](docker/README.md) | One container with everything included |
-| [Using the dashboard](docs/dashboard.md) | Streamers, search, player, text view, storage, alerts |
+| [Using the dashboard](docs/dashboard.md) | Pages, streamers, search, player, text view, status, storage, alerts |
 | [Kick and YouTube Live](docs/platforms.md) | Adding them, what works how, server blocks |
 | [Twitch token](docs/twitch-token.md) | Optional ad-free recording with your own login |
 | [YouTube upload](docs/youtube.md) | Google project setup, accounts, limits |

@@ -66,6 +66,8 @@ Optional extras: [ad-free recording with your Twitch login](twitch-token.md) and
 
 Upload all `.php` files of the new `server/` folder and all files of the new `dashboard/` folder over the old ones (see [CHANGELOG.md](../CHANGELOG.md) for what changed). Your settings (`config.php`), streamers, recordings and keys are untouched. It's safe while recording: the next run uses the new files. The dashboard says so when the two folders are at different versions, and once a day it checks GitHub for a newer release.
 
+**From 2.0 to 2.1:** upload both folders as above; `home.php` is a new file in `server/`.
+
 **From 1.x to 2.0:** upload both folders as above; the new files (`platforms.php`, `archive.php`, `streamdata.php`, `gaps.php`, `ai.php`, `text.html`) are needed. Nothing else changes: Twitch streamers keep their names and folders, and old recordings work in the player, the text view and search.
 
 ## Stopping

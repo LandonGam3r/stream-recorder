@@ -9,23 +9,37 @@ Open the dashboard's address and paste the key from `secret/dashboard_key.txt` (
 - **New key / log out every browser:** delete both `dashboard_key.txt` and `dashboard_key.hash`. The next recorder run creates a new key.
 - After logging in on all your devices you may delete `dashboard_key.txt`; the dashboard only needs the `.hash`.
 
-## Header
+## Pages
 
-The header stays at the top while you scroll. At the bottom of the page, the ↑ button next to the footer brings you back up.
+Since 2.1 the dashboard has pages, in the menu at the top:
 
-- **Log out** ends the login in this browser. **Log out everywhere** ends every login, on all devices.
+| Page | What's on it |
+|---|---|
+| **Home** | A greeting with what's going on, the tiles, big buttons (*Streamers & recordings*, *Add a streamer*, *Search everything*), who is live now (only while someone is), the newest alerts next to the Disk IO graph. |
+| **Streamers** | A card per streamer with their picture, platform, number of recordings and status. Filter by *Live*, *On*, *Off* or platform; add a streamer at the top. Click a card to open the streamer's page. |
+| **Streamer page** | The streamer's banner and picture, the on/off switch, and three tabs: **Recordings** (with a preview picture of each), **Settings** (YouTube account, Twitch login, PC scan, storage, face cam for Shorts, remove) and **Log**. Less common actions of a recording are under its **⋯** button. |
+| **Search** | [Search all recordings](#search). |
+| **Status** | Whether each part works right now, and the last 60 days ([below](#status)). |
+| **Settings** | **AI** (Claude), **YouTube** (accounts and moments rules), **Setup check** and **Account** (log out, log out everywhere, the dashboard key). |
+
+Each page has its own address (`#streamers`, `#s/name/settings`, `#status` …), so the browser's back button and bookmarks work. Streamer pictures and banners are fetched from Twitch, Kick or YouTube once a day.
+
+**Header:** the name, the overall status, and the menu with **Guides** and **Log out**.
+- **Status:** *All Systems Operational* in green when everything works. It turns yellow when a part has trouble (for example *Kick Degraded*) and red when something needs attention (for example *Recorder Not Running* when the cron job stopped for 3 minutes, or a Twitch login that stopped working). Click it for the [status page](#status); hover for which parts.
 - **Guides** opens these guides inside the dashboard: pick one at the top; links between them work. They're fetched from GitHub for your version and kept on the server for a day (no internet from the server: read them on GitHub).
-- **Setup check** shows, in one list, what the cron job's PHP has (version, `exec()`, ffmpeg, GD and a font), whether `REC_KEY` is set, whether the cron job runs, and which optional parts (Twitch login, YouTube, Claude) are set up. Anything that needs doing says how, and the exact cron line for your folders is at the bottom.
-- **Notices** under the header:
-  - **Key copy:** a reminder to delete the plain-text key copy once you've saved the key (button included).
-  - **Folder warning:** a red warning when the recorder folder is inside the website's folder.
-  - **New version:** once a day the dashboard asks GitHub whether a newer release is out (`UPDATE_CHECK`), and links to it. Nothing about you or your setup is sent.
-  - **Versions differ:** the dashboard and recorder folders are at different versions (one was updated, the other not).
+- **Log out** asks first, so a stray click doesn't end your login.
+
+**Footer:** links to Setup check, Guides and Status, the version and when the page was last updated; on the right the copyright line and the ↑ button that brings you back to the top.
+
+**Setup check** (Settings → Setup check, or the footer) shows, in one list, what the cron job's PHP has (version, `exec()`, ffmpeg, GD and a font), whether `REC_KEY` is set, whether the cron job runs, and which optional parts (Twitch login, YouTube, Claude) are set up. Anything that needs doing says how, and the exact cron line for your folders is at the bottom.
+
+**Notices** under the header:
+- **Key copy:** a reminder to delete the plain-text key copy once you've saved the key (button included).
+- **Folder warning:** a red warning when the recorder folder is inside the website's folder.
+- **New version:** once a day the dashboard asks GitHub whether a newer release is out (`UPDATE_CHECK`), and links to it. Nothing about you or your setup is sent.
+- **Versions differ:** the dashboard and recorder folders are at different versions (one was updated, the other not).
 
 ![Setup check](images/setup-check.png)
-
-- **Twitch token**: working, not working, or not set (hover for details). Only relevant if you use the [token](twitch-token.md).
-- **Cron**: when the recorder last ran. It turns red when there has been no run for 3 minutes (the cron job or start script stopped).
 
 ## Tiles
 
@@ -65,7 +79,7 @@ There is no email: the dashboard is the place to look. "Mark all as read" is rem
 
 ## Streamers
 
-![Streamer card](images/streamer-card.png)
+![Streamer page](images/streamer-card.png)
 
 - **Add:** type the channel's name and click **Add streamer**. A small window shows where that name exists (Twitch, Kick, YouTube) and who is live; click the one you mean. A link (`twitch.tv/name`, `kick.com/name`, `youtube.com/@name`) is added straight away. With *record right away* ticked, recording is switched on immediately. Kick and YouTube work a little differently; see [platforms.md](platforms.md). **Test Kick / YouTube access** in *Setup check* tests whether your server can reach them.
 - **Switch on/off:** the switch in front of each name.
@@ -81,6 +95,22 @@ There is no email: the dashboard is the place to look. "Mark all as read" is rem
 - **AI check-in:** with live check-ins on (AI card), the card of a live streamer shows what's going on, refreshed every 30 minutes.
 - **Remove streamer:** available when switched off. Recordings stay until you delete them.
 - **Order:** switched-on streamers first (live ones on top), switched-off ones below. Click a name bar to fold a card to one line.
+
+## Status
+
+The **Status** page works like the status page of a big website, for your own recorder. At the top: all good, or which parts need a look. Below, one row per part (the recorder itself, Twitch, Kick, YouTube, YouTube video, conversion, YouTube uploads, Twitch login, Claude and disk space) with 60 bars, one per day: green when everything worked, yellow or red when there were warnings or problems, grey before it was measured. Hover a bar for that day's numbers. At the bottom are the incidents of the last 14 days, taken from the alerts.
+
+![Status page](images/status.png)
+
+The recorder notes the state every minute in `recordings/.status.json` (a few kilobytes, kept 60 days). Minutes in which the cron job didn't run count as a problem for *Recorder*. Nothing leaves your server.
+
+## Face cam for Shorts
+
+A Short can be made two ways (the list next to **Make Short**):
+- **face cam + game:** the streamer's face cam on top (1080×720) and the middle of the game below it (1080×1200);
+- **middle of the picture:** a 9:16 slice from the middle, as before.
+
+The first time you make a face-cam Short of a streamer, the server takes one picture of the recording and asks Claude where the face cam is (a fraction of a cent). The streamer's page, tab **Settings**, shows that picture with the box. If it's off, drag on the picture to draw it yourself and click **Save this box**; **Find again with Claude** looks at the newest recording; **No face cam** makes Shorts of that streamer use the middle of the picture. Without a Claude key, draw the box yourself (press *Find* once to get the picture). The box is stored in `recordings/<streamer>/.facecam.json`.
 
 Badges: **Recording**, **Waiting for stream** (on, streamer offline), **Not found** (check the spelling), **Off**, **Stopping…** (switched off, last recording being wrapped up).
 
@@ -149,9 +179,9 @@ Everything that was written down about a recording, on one page that loads insta
 The **AI summaries** card holds the API key for Claude, the model, and whether every stream is summarised automatically and with pictures. It shows whether the key works and what the summaries have cost so far. Under *Also*:
 - **YouTube chapters** and **Thumbnail on YouTube**: from the summary, Claude picks chapters for the description and the best picture plus a few words for the thumbnail.
 - **Live check-ins** on the streamer's card while they're live.
-- **Weekly digest**: every Monday, last week's streams in one overview.
+- **Weekly digest**: every Monday, last week's streams in one overview. *Write last week's now* and *This week so far* ask for one by hand; the line next to the buttons says when Claude is writing it and what came of it (for example *no recorded streams in that week*). The digests are the week buttons in the same place.
 
-Under a summary, **Clips Claude picked** lists the best moments: *Cut clip* makes an MP4 of it on the server, *Make Short* a vertical version for YouTube Shorts, and either can be uploaded to a YouTube account. Step-by-step setup, costs and the free alternative are in [docs/ai-summary.md](ai-summary.md).
+Under a summary, **Clips Claude picked** lists the best moments: *Cut clip* makes an MP4 of it on the server, *Make Short* a vertical version for YouTube Shorts (with the streamer's [face cam](#face-cam-for-shorts) on top, or the middle of the picture), and either can be uploaded to a YouTube account. Step-by-step setup, costs and the free alternative are in [docs/ai-summary.md](ai-summary.md).
 
 ## YouTube moments
 

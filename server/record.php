@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.0.0'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.1.0'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -57,6 +57,9 @@ foreach ([
     'LOG_MAX_MB'              => 5,
     'MOMENTS_QUOTE_CHAT'      => true,
     'GAP_REPAIR'              => true,
+    'CATCH_UP_MINUTES'        => 5,
+    'YTDLP'                   => true,
+    'YTDLP_PYTHON'            => '',
     'DEBUG'                   => false,
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
@@ -97,6 +100,7 @@ if (is_file(__DIR__ . '/moments.php')) require_once __DIR__ . '/moments.php';
 if (is_file(__DIR__ . '/scan.php')) require_once __DIR__ . '/scan.php';     // PC scan (subtitles, translation, spoken moments)
 if (is_file(__DIR__ . '/summary.php')) require_once __DIR__ . '/summary.php'; // AI summary of a stream
 if (is_file(__DIR__ . '/summary.php') && is_file(__DIR__ . '/ai.php')) require_once __DIR__ . '/ai.php'; // chapters, thumbnails, clips, ask, check-ins, digest
+if (is_file(__DIR__ . '/home.php')) require_once __DIR__ . '/home.php';   // status page, streamer pictures, recording previews
 const IO_SAMPLE_INTERVAL = 5; // seconds between IO measurements for the dashboard graph
 
 $argvList = $argv ?? ($_SERVER['argv'] ?? []);
@@ -115,6 +119,52 @@ if (!file_exists(RECORDINGS_DIR . '/.htaccess')) {
 }
 if ($arg1 === '--io-sampler') {
     io_sampler_main();
+    exit(0);
+}
+if ($arg1 === '--repair-sound') {
+    // php record.php --repair-sound <streamer>/<recording folder>: gives the sound frames of a YouTube recording made by
+    // 2.1 test builds their description back (it plays without sound otherwise). Keeps the old file as video.before-repair.mp4.
+    $rel = (string)($argvList[2] ?? '');
+    $dir = realpath(RECORDINGS_DIR . '/' . $rel);
+    $ff = find_ffmpeg();
+    if (!$dir || strpos($dir, realpath(RECORDINGS_DIR) . '/') !== 0 || !is_file("$dir/video.mp4") || !$ff) { fwrite(STDERR, "Usage: php record.php --repair-sound <streamer>/<recording folder> (needs its video.mp4 and ffmpeg)\n"); exit(1); }
+    echo "Checking the sound of " . basename($dir) . "...\n";
+    [$bad0, $frames0] = av_sound_error_count($ff, "$dir/video.mp4");
+    echo "  now: $bad0 sound decoding errors in $frames0 frames\n";
+    if ($bad0 === 0) { echo "The sound of this recording already plays fine - nothing to do.\n"; exit(0); }
+    echo "Giving every sound frame its description back...\n";
+    $adts = av_adts_from_file($ff, "$dir/video.mp4", $dir);
+    if ($adts === null) { echo "Repair failed at step 1: could not read the sound frames of this recording (" . ($GLOBALS['avError'] ?? '?') . ").\n"; exit(1); }
+    file_put_contents("$dir/.sound.aac", $adts);
+    [$bad1, $frames1] = av_sound_error_count($ff, "$dir/.sound.aac");
+    echo "  rebuilt sound: $bad1 decoding errors in $frames1 frames\n";
+    $mixed = !empty($GLOBALS['avMixed']);
+    echo "Putting picture and rebuilt sound together" . ($mixed ? " (the sound changes kind halfway, so it is re-encoded as one AAC track, 128 kb/s)" : '') . "...\n";
+    $o = [];
+    $runFiles = [];
+    if ($mixed) {
+        // Each stretch is decoded on its own (a decoder that saw HE-AAC would stretch the plain frames after it), then joined.
+        foreach ($GLOBALS['avRuns'] as $k => $r) { $runFiles[$k] = "$dir/.sound_$k.aac"; file_put_contents($runFiles[$k], $r); }
+        $in = ''; $refs = '';
+        foreach ($runFiles as $k => $f) { $in .= ' -i ' . escapeshellarg($f); $refs .= '[' . ($k + 1) . ':a]'; }
+        $cmd = escapeshellarg($ff) . ' -nostdin -v error -y -i ' . escapeshellarg("$dir/video.mp4") . $in
+            . ' -filter_complex ' . escapeshellarg($refs . 'concat=n=' . count($runFiles) . ':v=0:a=1[a]') . ' -map 0:v:0 -map [a] -c:v copy -c:a aac -b:a 128k';
+    } else {
+        $cmd = escapeshellarg($ff) . ' -nostdin -v error -y -i ' . escapeshellarg("$dir/video.mp4") . ' -i ' . escapeshellarg("$dir/.sound.aac")
+            . ' -map 0:v:0 -map 1:a:0 -c:v copy -c:a copy -bsf:a aac_adtstoasc';
+    }
+    @exec($cmd . ' -movflags +faststart ' . escapeshellarg("$dir/video.repaired.mp4") . ' 2>&1', $o, $rc);
+    @unlink("$dir/.sound.aac");
+    foreach ($runFiles as $f) @unlink($f);
+    $o = array_values(array_filter($o, function ($l) { return strpos($l, 'Number of bands') === false && strpos($l, 'channel element') === false; }));   // the old sound being read
+    if ($rc !== 0 || !is_file("$dir/video.repaired.mp4")) { @unlink("$dir/video.repaired.mp4"); echo "Repair failed at step 2 (ffmpeg exit $rc): " . implode(' / ', array_slice($o, -3)) . "\n"; exit(1); }
+    [$bad2, $frames2] = av_sound_error_count($ff, "$dir/video.repaired.mp4");
+    echo "  repaired file: $bad2 sound decoding errors in $frames2 frames\n";
+    // A handful of damaged frames (a hiccup in the stream) is fine; the file plays. Thousands are not.
+    if ($frames2 === 0 || $bad2 > max(5, $frames2 / 200)) { @unlink("$dir/video.repaired.mp4"); echo "Repair failed at step 3: the repaired sound still has too many errors. Send the lines above to the developer.\n"; exit(1); }
+    rename("$dir/video.mp4", "$dir/video.before-repair.mp4");
+    rename("$dir/video.repaired.mp4", "$dir/video.mp4");
+    echo "Repaired: video.mp4 now has readable sound" . ($bad2 ? " ($bad2 damaged frames left, a few milliseconds each)" : '') . ". The old file is video.before-repair.mp4 - delete it once you've checked.\n";
     exit(0);
 }
 if ($arg1 === '--ai') {
@@ -246,8 +296,9 @@ if (!$isSuccessor) {
     if ($info === false) {
         logmsg($P['label'] . ' API error while checking live status' . (!empty($GLOBALS['platformError']) ? ' (' . $GLOBALS['platformError'] . ')' : ''));
         // Kick / YouTube refusing this server for 15 minutes in a row: say so once (they block some web servers).
+        $state['platform_errors'] = ($state['platform_errors'] ?? 0) + 1;   // also the status page's measure
+        save_state($state);
         if ($P['platform'] !== 'twitch') {
-            $state['platform_errors'] = ($state['platform_errors'] ?? 0) + 1;
             if ($state['platform_errors'] === 15) {
                 alert("{$P['label']} refuses this server ({$P['name']})",
                     "For 15 minutes the live check of '{$P['name']}' on {$P['label']} failed: " . ($GLOBALS['platformError'] ?? 'no answer') . ".\n\n"
@@ -320,7 +371,10 @@ if (($state['stream_id'] ?? null) !== $stream['id']) {
         finalize($state, $info['display'], $chanDir);
     }
     // Same stream back after a short drop? Use a new folder, never append to a finished one.
-    $dirName = date('Y-m-d_His', strtotime($stream['createdAt'])) . '_' . $stream['id'];
+    // Named after the stream's start - or, when recording begins long after it (switched on hours into a stream), after
+    // the recording's own start, so recordings of one long broadcast don't all get the same name.
+    $since = strtotime((string)$stream['createdAt']) ?: time();
+    $dirName = date('Y-m-d_His', time() - $since > CATCH_UP_MINUTES * 60 + 300 ? time() : $since) . '_' . $stream['id'];
     for ($n = 2; is_dir("$chanDir/$dirName" . ($n > 2 ? '_part' . ($n - 1) : '')); $n++);
     $dirName .= $n > 2 ? '_part' . ($n - 1) : '';
     $state = [
@@ -442,6 +496,11 @@ $runBytes   = 0;
 $exitReason = 'stream ended';
 $switchedOff = false;
 $nextEnabledCheck = 0.0;
+// YouTube may send picture and sound as two streams: then both are fetched and each piece is joined by ffmpeg.
+$ffAv = null;
+$avLogged = false;
+$audioMap = null;
+$initCache = [];
 
 while (true) {
     $elapsed = microtime(true) - $runStart;
@@ -487,6 +546,18 @@ while (true) {
         } else {
             $fails = 0;
             [$segs, $ended] = parse_media_playlist($pl);
+            $audioUrl = $GLOBALS['hlsAudio'] ?? null;
+            $avMode = false;
+            if ($audioUrl) {
+                $ffAv = $ffAv ?? find_ffmpeg();
+                $avMode = $ffAv !== null && exec_available();
+                if (!$avLogged) {
+                    $avLogged = true;
+                    logmsg($avMode ? 'Picture and sound come as separate streams - recording both and joining them piece by piece'
+                        : 'Picture and sound come as separate streams, but ffmpeg (or exec) is not available to join them - recording the picture without sound');
+                }
+                if ($avMode) $audioMap = av_audio_map($audioUrl) ?? $audioMap;
+            }
 
             if ($firstFetch && $segs) {
                 $firstFetch = false;
@@ -495,6 +566,19 @@ while (true) {
                 if ($state['runs'] === 1) {
                     $window = array_sum(array_column($segs, 'dur'));
                     logmsg(sprintf('Playlist window: %d segments / %.0fs', count($segs), $window));
+                }
+                // A new recording starts at the live point. YouTube keeps 15-40 minutes of a stream available; starting at the
+                // oldest piece left the recording minutes behind what was live (and the chat). Only a stream that started a
+                // few minutes ago (CATCH_UP_MINUTES) is recorded from its beginning.
+                if ($state['last_seq'] < 0 && empty($state['seconds'])) {
+                    $age = time() - (int)strtotime((string)($state['started_at'] ?? ''));
+                    $keep = $age > 0 && $age <= CATCH_UP_MINUTES * 60 ? $age + 60 : 30;
+                    $from = catch_up_start($segs, (float)$keep);
+                    if ($from > 0) {
+                        $state['last_seq'] = $segs[$from]['seq'] - 1;
+                        logmsg(sprintf('Starting near the live point: the stream started %s ago, so the %.0f minutes of it that %s still offers are skipped (CATCH_UP_MINUTES = %s)',
+                            $age > 0 ? gmdate($age >= 3600 ? 'G \h i \m\i\n' : 'i \m\i\n', $age) : 'a while', array_sum(array_column(array_slice($segs, 0, $from), 'dur')) / 60, $P['label'] ?? 'the platform', CATCH_UP_MINUTES));
+                    }
                 }
                 if ($state['last_seq'] >= 0 && ($first > $state['last_seq'] + 1000 || $last < $state['last_seq'] - 10)) {
                     logmsg("Segment numbering reset (was {$state['last_seq']}, now $first-$last); continuing");
@@ -527,9 +611,18 @@ while (true) {
                 alert("Recording length cap reached ({$info['display']})", $msg . "\n", 'warning');
             }
 
+            $passStart = microtime(true);
             foreach ($segs as $s) {
                 if ($s['seq'] <= $state['last_seq']) {
                     continue;
+                }
+                // Catching up a long backlog (YouTube keeps up to hours): a few seconds at a time, so the status,
+                // the hand-over to the next run and switching off keep working in between.
+                if (microtime(true) - $passStart > (defined('CATCHUP_SLICE') ? CATCHUP_SLICE : 20)) { $nextPoll = microtime(true); break; }
+                // The sound's playlist can lag a moment behind the picture's: wait for it rather than lose the sound.
+                if ($avMode && $audioMap && !isset($audioMap['segs'][$s['seq']]) && $s['seq'] > $audioMap['max'] && $s['seq'] - $audioMap['max'] <= 3) {
+                    $nextPoll = microtime(true) + 1;
+                    break;
                 }
                 if ($capped) { $state['last_seq'] = $s['seq']; continue; }
                 if ($diskPaused) {
@@ -584,9 +677,50 @@ while (true) {
                 }
                 if ($segFails >= 4) logmsg("Video pieces arrive again after $segFails failures");
                 $segFails = 0;
-                // fMP4 playlists: every new part starts with the init segment.
+                if ($avMode) {
+                    // Picture + sound of the same moment into one piece (MPEG-TS, original timestamps).
+                    $vInit = !empty($GLOBALS['hlsInit']) ? hls_init_bytes($initCache, hls_abs($GLOBALS['hlsInit'], $playlistUrl)) : '';
+                    $aData = null;
+                    if ($audioMap && isset($audioMap['segs'][$s['seq']])) {
+                        $ca = 0;
+                        $aData = http_get($audioMap['segs'][$s['seq']], 15, $ca);
+                        if ($aData === null || $ca !== 200) $aData = null;
+                        elseif ($audioMap['init']) $aData = hls_init_bytes($initCache, $audioMap['init']) . $aData;
+                    }
+                    $mode = $state['sound_mode'] ?? 'copy';
+                    $joined = av_mux($ffAv, $recDir, $vInit . $data, $aData, (float)$state['seconds'], $mode);
+                    // The first piece with sound decides how this recording's sound is joined: copied when it decodes cleanly,
+                    // re-encoded when it doesn't, left out (with a clear note) when even that fails.
+                    if ($joined !== null && $aData !== null && empty($state['sound_checked'])) {
+                        $problem = av_sound_problem($ffAv, $recDir, $joined);
+                        if ($problem !== null && $mode === 'copy') {
+                            $reb = av_mux($ffAv, $recDir, $vInit . $data, $aData, (float)$state['seconds'], 'rebuild');
+                            $enc = $reb !== null && av_sound_problem($ffAv, $recDir, $reb) === null ? null : av_mux($ffAv, $recDir, $vInit . $data, $aData, (float)$state['seconds'], 'encode');
+                            if ($reb !== null && $enc === null) {
+                                $state['sound_mode'] = 'rebuild'; $joined = $reb;
+                                logmsg("The sound's description got lost on the way ($problem) - giving every sound frame its description back");
+                            } elseif ($enc !== null && av_sound_problem($ffAv, $recDir, $enc) === null) {
+                                $state['sound_mode'] = 'encode'; $joined = $enc;
+                                logmsg("The sound doesn't survive being copied ($problem) - re-encoding the sound of this recording (AAC 128 kb/s)");
+                            } else {
+                                $state['sound_mode'] = 'none';
+                                $joined = av_mux($ffAv, $recDir, $vInit . $data, null, (float)$state['seconds'], 'none');
+                                logmsg("The sound of this stream can't be read ($problem) - recording the picture without sound");
+                            }
+                        }
+                        $state['sound_checked'] = true;
+                    }
+                    if ($joined === null) {
+                        if (empty($state['av_failed_logged'])) { $state['av_failed_logged'] = true; logmsg('Joining picture and sound failed: ' . ($GLOBALS['avError'] ?? '?') . ' - keeping the picture'); }
+                        if ($vInit !== '') { $state['missing_segments']++; $newPart = true; continue; }   // fMP4 pieces can't go into a TS part
+                    } else {
+                        $data = $joined;
+                        if ($aData === null) $state['no_sound_segments'] = ($state['no_sound_segments'] ?? 0) + 1;
+                    }
+                }
+                // fMP4 playlists: every new part starts with the init segment (not when joined: those pieces are TS).
                 $initData = null;
-                if (!empty($GLOBALS['hlsInit']) && ($newPart || !$video)) {
+                if (!$avMode && !empty($GLOBALS['hlsInit']) && ($newPart || !$video)) {
                     $ci = 0;
                     $initData = http_get(hls_abs($GLOBALS['hlsInit'], $playlistUrl), 15, $ci);
                     if ($initData === null || $ci !== 200) { logmsg("Init segment download failed (HTTP $ci)"); $initData = null; }
@@ -668,6 +802,8 @@ if ($chat) {
 }
 if ($video) fclose($video);
 if ($chatFile) fclose($chatFile);
+foreach (['v', 'a', 'o.ts'] as $f) @unlink("$recDir/.av/$f");
+@rmdir("$recDir/.av");
 if (!empty($GLOBALS['emotesSeen'])) emotes_merge($recDir, $GLOBALS['emotesSeen']);
 
 $runTime = (int)round(microtime(true) - $runStart);
@@ -1088,10 +1224,15 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
     $lines = preg_split('/\r?\n/', trim($m3u8));
     $names = [];
     $variants = [];
+    $audioUris = [];   // separate sound tracks (TYPE=AUDIO with their own playlist), by group
     foreach ($lines as $i => $l) {
         if (strpos($l, '#EXT-X-MEDIA:') === 0) {
             if (preg_match('/GROUP-ID="([^"]+)"/', $l, $g) && preg_match('/NAME="([^"]+)"/', $l, $n)) {
                 $names[$g[1]] = $n[1];
+            }
+            if (strpos($l, 'TYPE=AUDIO') !== false && preg_match('/GROUP-ID="([^"]+)"/', $l, $g) && preg_match('/URI="([^"]+)"/', $l, $u)
+                && (!isset($audioUris[$g[1]]) || strpos($l, 'DEFAULT=YES') !== false)) {
+                $audioUris[$g[1]] = $u[1];
             }
         } elseif (strpos($l, '#EXT-X-STREAM-INF:') === 0) {
             preg_match('/BANDWIDTH=(\d+)/', $l, $b);
@@ -1101,6 +1242,7 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
             $res = preg_match('/RESOLUTION=\d+x(\d+)/', $l, $r) ? $r[1] . 'p' : '';
             $variants[] = [
                 'name'  => $names[$group] ?? ($group !== '' ? $group : $res),
+                'audio' => preg_match('/AUDIO="([^"]+)"/', $l, $ag) ? ($audioUris[$ag[1]] ?? null) : null,
                 'group' => $group,
                 'bw'    => (int)($b[1] ?? 0),
                 'url'   => trim($lines[$i + 1] ?? ''),
@@ -1113,6 +1255,7 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
         foreach ($variants as $v) {
             if ($v['group'] === QUALITY || strpos($v['name'], QUALITY) === 0) {
                 $chosen = $v['name'];
+                if ($v['audio']) $GLOBALS['hlsAudio'] = $v['audio'];
                 return $v['url'];
             }
         }
@@ -1121,6 +1264,7 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
     if (!$video) $video = $variants;
     usort($video, fn($a, $b) => $b['bw'] <=> $a['bw']);
     $chosen = $video[0]['name'] . (QUALITY !== 'best' ? ' (wanted ' . QUALITY . ', not offered)' : '');
+    if ($video[0]['audio']) $GLOBALS['hlsAudio'] = $video[0]['audio'];
     return $video[0]['url'];
 }
 
@@ -1131,6 +1275,180 @@ function hls_abs(string $u, string $base): string
     $b = strtok($base, '?');
     if ($u !== '' && $u[0] === '/') return preg_replace('#^(https?://[^/]+).*$#', '$1', $b) . $u;
     return substr($b, 0, (int)strrpos($b, '/') + 1) . $u;
+}
+
+/** Index of the first segment to record so that at most $seconds of the playlist's window lie before the live point. */
+function catch_up_start(array $segs, float $seconds): int
+{
+    $total = 0.0;
+    for ($i = count($segs) - 1; $i >= 0; $i--) {
+        $total += (float)$segs[$i]['dur'];
+        if ($total > $seconds) return $i + 1 < count($segs) ? $i + 1 : $i;
+    }
+    return 0;
+}
+
+/** The sound's playlist: ['segs' => [seq => address], 'init' => address or null, 'max' => last seq], or null. */
+function av_audio_map(string $url): ?array
+{
+    $c = 0;
+    $pl = http_get($url, 8, $c);
+    if ($pl === null || $c !== 200) return null;
+    $keep = $GLOBALS['hlsInit'] ?? null;   // parse_media_playlist notes the init segment globally: keep the picture's
+    $GLOBALS['hlsInit'] = null;
+    [$segs] = parse_media_playlist($pl);
+    $init = !empty($GLOBALS['hlsInit']) ? hls_abs($GLOBALS['hlsInit'], $url) : null;
+    $GLOBALS['hlsInit'] = $keep;
+    if (!$segs) return null;
+    $map = [];
+    foreach ($segs as $s) $map[$s['seq']] = hls_abs($s['url'], $url);
+    return ['segs' => $map, 'init' => $init, 'max' => max(array_keys($map))];
+}
+
+/** An fMP4 init segment, fetched once per address. */
+function hls_init_bytes(array &$cache, string $url): string
+{
+    if (!isset($cache[$url])) {
+        $c = 0;
+        $d = http_get($url, 15, $c);
+        if ($d === null || $c !== 200) return '';
+        if (count($cache) > 8) $cache = [];
+        $cache[$url] = $d;
+    }
+    return $cache[$url];
+}
+
+/**
+ * One piece of picture and (when there) one piece of sound of the same moment joined into MPEG-TS. Both start at
+ * the piece's own start (YouTube's sound pieces can restart their clock at 0), and the piece is placed at $at seconds,
+ * so consecutive pieces follow each other in the part file. Null when ffmpeg fails ($GLOBALS['avError']).
+ */
+function av_mux(string $ff, string $recDir, string $video, ?string $audio, float $at = 0.0, string $soundMode = 'copy'): ?string
+{
+    $t = "$recDir/.av";
+    if (!is_dir($t)) @mkdir($t, 0700, true);
+    file_put_contents("$t/v", $video);
+    if ($soundMode === 'none') $audio = null;
+    if ($audio !== null && $soundMode === 'rebuild') $audio = av_adts_rebuild($ff, $t, $audio);
+    if ($audio !== null) file_put_contents("$t/a", $audio);
+    // initial_discontinuity: each piece restarts the TS packet counters on purpose; this tells players (and the
+    // conversion) so, instead of them reporting every piece boundary as damage.
+    $cmd = escapeshellarg($ff) . ' -nostdin -hide_banner -loglevel error -y -i ' . escapeshellarg("$t/v")
+        . ($audio !== null ? ' -i ' . escapeshellarg("$t/a") . ' -map 0:v:0 -map 1:a:0' : ' -map 0:v:0 -map 0:a?')
+        . ($audio !== null && $soundMode === 'encode' ? ' -c:v copy -c:a aac -b:a 128k' : ' -c copy') . ' -output_ts_offset ' . sprintf('%.3f', max(0.0, $at)) . ' -muxdelay 0 -muxpreload 0 -mpegts_flags +initial_discontinuity -f mpegts '
+        . escapeshellarg("$t/o.ts") . ' 2>&1';
+    $out = [];
+    $rc = 1;
+    @exec($cmd, $out, $rc);
+    $data = $rc === 0 ? @file_get_contents("$t/o.ts") : false;
+    @unlink("$t/o.ts");
+    if ($data === false || $data === '') { $GLOBALS['avError'] = mb_substr(trim(implode(' ', $out)), 0, 300) ?: "ffmpeg exit $rc"; return null; }
+    return $data;
+}
+
+/**
+ * AAC frames whose description got lost on the way (YouTube's HE-AAC can arrive like that): every frame gets an ADTS
+ * header that describes it again - AAC with the core sample rate; players find the HE-AAC part by themselves.
+ * The core rate is half the stated rate when a frame stands for 2048 samples (HE-AAC), else the stated rate.
+ */
+function av_adts_rebuild(string $ff, string $t, string $audio): ?string
+{
+    file_put_contents("$t/ar", $audio);
+    $out = av_adts_from_file($ff, "$t/ar", $t);
+    @unlink("$t/ar");
+    return $out;
+}
+
+/**
+ * The core sample rate of every frame. A recording can mix both kinds (one stretch HE-AAC, another plain AAC): an HE-AAC
+ * frame stands for 2048 samples (its core runs at half the rate), a plain one for 1024. Read from the frame times; at
+ * jumps (piece boundaries, gaps) a frame keeps the kind of the frame before it.
+ */
+function av_frame_cores(array $pts, int $rate, array $tb): array
+{
+    $n = count($pts);
+    $kind = array_fill(0, $n, null);
+    for ($i = 0; $i < $n - 1; $i++) {
+        $d = $tb[1] > 0 ? ($pts[$i + 1] - $pts[$i]) * $tb[0] * $rate / $tb[1] : $pts[$i + 1] - $pts[$i];
+        if (abs($d - 2048) <= 64) $kind[$i] = 'he'; elseif (abs($d - 1024) <= 32) $kind[$i] = 'lc';
+    }
+    $first = 'lc';
+    foreach ($kind as $k) if ($k !== null) { $first = $k; break; }
+    $prev = $first;
+    $out = [];
+    foreach ($kind as $k) { $prev = $k ?? $prev; $out[] = $prev === 'he' ? intdiv($rate, 2) : $rate; }
+    return $out;
+}
+
+/** The sound of a file (a piece, or a whole video.mp4) as ADTS with rebuilt headers; null when it can't be done. */
+function av_adts_from_file(string $ff, string $file, string $t): ?string
+{
+    $info = [];
+    @exec(escapeshellarg($ff) . ' -nostdin -v quiet -i ' . escapeshellarg($file) . ' -map 0:a:0 -c copy -f framecrc - 2>/dev/null', $info);
+    @exec(escapeshellarg($ff) . ' -nostdin -v quiet -y -i ' . escapeshellarg($file) . ' -map 0:a:0 -c copy -f data ' . escapeshellarg("$t/araw") . ' 2>/dev/null');
+    $raw = (string)@file_get_contents("$t/araw");
+    @unlink("$t/araw");
+    $rate = 0; $ch = 2; $sizes = []; $pts = []; $tb = [1, 0];
+    foreach ($info as $l) {
+        if (preg_match('/^#tb 0: (\d+)\/(\d+)/', $l, $m)) $tb = [(int)$m[1], (int)$m[2]];
+        elseif (preg_match('/^#sample_rate 0: (\d+)/', $l, $m)) $rate = (int)$m[1];
+        elseif (preg_match('/^#channel_layout_name 0: (\w+)/', $l, $m)) $ch = $m[1] === 'mono' ? 1 : 2;
+        elseif (preg_match('/^0,\s*(-?\d+),\s*(-?\d+),\s*(\d+),\s*(\d+),/', $l, $m)) { $pts[] = (int)$m[1]; $sizes[] = (int)$m[4]; }
+    }
+    if (!$rate || !$sizes || array_sum($sizes) !== strlen($raw)) { $GLOBALS['avError'] = 'frames and data do not match'; return null; }
+    $cores = av_frame_cores($pts, $rate, $tb);
+    $GLOBALS['avMixed'] = count(array_unique($cores)) > 1;   // both kinds: an MP4 can describe only one, so the sound must be re-encoded
+    $sfis = [96000 => 0, 88200 => 1, 64000 => 2, 48000 => 3, 44100 => 4, 32000 => 5, 24000 => 6, 22050 => 7, 16000 => 8, 12000 => 9, 11025 => 10, 8000 => 11, 7350 => 12];
+    $out = '';
+    $pos = 0;
+    $runs = [];   // stretches of one kind: [ADTS bytes, ...] - decoded one by one when the sound must be re-encoded
+    foreach ($sizes as $i => $n) {
+        if ($i === 0 || $cores[$i] !== $cores[$i - 1]) $runs[] = '';
+        $sfi = $sfis[$cores[$i]] ?? null;
+        if ($sfi === null) { $GLOBALS['avError'] = 'unusual sample rate ' . $cores[$i]; return null; }
+        $frame = substr($raw, $pos, $n);
+        $pos += $n;
+        // Frames that already carry an ADTS header: take it off first (7 bytes, 9 with a checksum).
+        if ($n > 9 && ord($frame[0]) === 0xFF && (ord($frame[1]) & 0xF6) === 0xF0) $frame = substr($frame, (ord($frame[1]) & 1) ? 7 : 9);
+        $len = strlen($frame) + 7;
+        $adts = chr(0xFF) . chr(0xF1) . chr((1 << 6) | ($sfi << 2) | (($ch >> 2) & 1)) . chr((($ch & 3) << 6) | (($len >> 11) & 3))
+            . chr(($len >> 3) & 0xFF) . chr((($len & 7) << 5) | 0x1F) . chr(0xFC) . $frame;
+        $out .= $adts;
+        $runs[count($runs) - 1] .= $adts;
+    }
+    $GLOBALS['avRuns'] = $runs;
+    return $out;
+}
+
+/**
+ * Does the sound of a joined piece decode cleanly? Some sound formats (YouTube's HE-AAC) can lose the description
+ * players need when copied, which leaves a recording that plays without sound. Null = it does; else what's wrong.
+ */
+function av_sound_problem(string $ff, string $recDir, string $piece): ?string
+{
+    $f = "$recDir/.av/check.ts";
+    file_put_contents($f, $piece);
+    $r = av_sound_problem_file($ff, $f);
+    @unlink($f);
+    return $r;
+}
+
+/** [decoding errors, sound frames] of a whole file's sound. */
+function av_sound_error_count(string $ff, string $f): array
+{
+    $out = [];
+    @exec(escapeshellarg($ff) . ' -nostdin -hide_banner -v error -i ' . escapeshellarg($f) . ' -map 0:a:0 -f null - 2>&1', $out);
+    $info = [];
+    @exec(escapeshellarg($ff) . ' -nostdin -v quiet -i ' . escapeshellarg($f) . ' -map 0:a:0 -c copy -f framecrc - 2>/dev/null | grep -c "^0,"', $info);
+    return [count(array_filter($out, 'trim')), (int)($info[0] ?? 0)];
+}
+
+function av_sound_problem_file(string $ff, string $f, int $seconds = 0): ?string
+{
+    $out = [];
+    @exec(escapeshellarg($ff) . ' -nostdin -hide_banner -v error' . ($seconds ? " -t $seconds" : '') . ' -i ' . escapeshellarg($f) . ' -map 0:a:0 -f null - 2>&1', $out, $rc);
+    $out = array_values(array_filter(array_map('trim', $out)));
+    return $rc === 0 && !$out ? null : mb_substr(implode(' / ', array_slice(array_unique($out), 0, 2)) ?: "ffmpeg exit $rc", 0, 200);
 }
 
 function parse_media_playlist(string $m3u8): array
@@ -1778,7 +2096,7 @@ function process_conversions(): void
         $tries = (int)($j['tries'] ?? 0);
 
         if (!empty($j['started'])) {
-            if (conversion_running($dir, $j)) break; // still busy: check again next run
+            if (conversion_running($dir, $j)) { conversion_log_trim($dir); break; } // still busy: check again next run
 
             $result = finish_conversion($dir, $tries, (float)$j['seconds'], (int)$j['started']);
             if ($result === 'killed') {
@@ -1929,7 +2247,7 @@ function start_conversion(string $dir, int $attempt): bool
     file_put_contents($list, implode("\n", array_map(function ($f) {
         return "file '" . str_replace("'", "'\\''", $f) . "'";
     }, $sources)) . "\n");
-    foreach ([$part, $prog, "$dir/.convert_exit", "$dir/.convert_pid"] as $f) @unlink($f);
+    foreach ([$part, $prog, "$dir/.convert_exit", "$dir/.convert_pid", "$dir/conversion.log"] as $f) @unlink($f);
 
     $speed = CONVERT_SPEED > 0 && ffmpeg_has_readrate($ff) ? (float)CONVERT_SPEED : 0;
     if (CONVERT_SPEED > 0 && !$speed) logmsg('This ffmpeg version has no speed limit option (-readrate) - converting at full speed');
@@ -1942,7 +2260,7 @@ function start_conversion(string $dir, int $attempt): bool
         . ' -fflags +genpts -f concat -safe 0 -i ' . escapeshellarg($list)
         . ' -map 0:v? -map 0:a? -c copy -bsf:a aac_adtstoasc -avoid_negative_ts make_zero'
         . (CONVERT_FRAGMENTED ? ' -movflags +frag_keyframe+empty_moov+default_base_moof' : '')
-        . ' ' . escapeshellarg($part) . ' 2> ' . escapeshellarg("$dir/conversion.log") . ' < /dev/null';
+        . ' ' . escapeshellarg($part) . ' 2>> ' . escapeshellarg("$dir/conversion.log") . ' < /dev/null';   // appended: conversion_log_trim() can shorten it
     // The wrapper notes its pid and, when ffmpeg ends, ffmpeg's exit code.
     $exitF = escapeshellarg("$dir/.convert_exit");
     $inner = 'echo $$ > ' . escapeshellarg("$dir/.convert_pid") . '; ' . $ffcmd
@@ -1967,6 +2285,28 @@ function ffmpeg_has_readrate(string $ff): bool
     $ok = (int)($out[0] ?? 0) > 0;
     @file_put_contents($cache, json_encode(['id' => $id, 'ok' => $ok]));
     return $ok;
+}
+
+/**
+ * ffmpeg can repeat the same warning millions of times on a damaged recording. Keeps conversion.log small:
+ * past 2 MB, only its start (which shows what's wrong) and from then on its newest lines are kept.
+ */
+function conversion_log_trim(string $dir): void
+{
+    $log = "$dir/conversion.log";
+    $size = (int)@filesize($log);
+    if ($size <= 2 * 1048576) return;
+    $head = (string)@file_get_contents($log, false, null, 0, 65536);
+    $head = substr($head, 0, (int)strrpos($head, "\n") + 1);
+    $tail = (string)@file_get_contents($log, false, null, $size - 65536);
+    $tail = substr($tail, (int)strpos($tail, "\n") + 1);
+    $note = sprintf("\n[... %.1f MB of repeated ffmpeg messages left out by the recorder (%s) ...]\n\n", ($size - strlen($head) - strlen($tail)) / 1048576, date('H:i:s'));
+    // ffmpeg appends (2>>), so after this it simply goes on writing at the new end.
+    file_put_contents($log, $head . $note . $tail, LOCK_EX);
+    if (empty($GLOBALS['convLogTrimNoted'][$dir])) {
+        $GLOBALS['convLogTrimNoted'][$dir] = true;
+        logmsg('MP4 conversion of ' . basename($dir) . ': ffmpeg keeps repeating warnings - conversion.log is kept short (its start shows what is wrong)');
+    }
 }
 
 /**
@@ -2657,7 +2997,9 @@ function run_manager(): void
         'exec' => exec_available(), 'ffmpeg' => exec_available() ? (find_ffmpeg() ?: null) : null, 'ffmpeg_problem' => $GLOBALS['ffmpegProblem'] ?? null,
         'ext' => ['curl' => extension_loaded('curl'), 'openssl' => extension_loaded('openssl'), 'mbstring' => extension_loaded('mbstring'),
             'gd' => function_exists('imagettftext'), 'font' => function_exists('ai_font') && ai_font() !== null],
-        'gap_repair' => GAP_REPAIR, 'secrets_unreadable' => secrets_unreadable($rk), 'ytdlp' => function_exists('find_ytdlp') ? find_ytdlp() : null]));
+        'gap_repair' => GAP_REPAIR, 'secrets_unreadable' => secrets_unreadable($rk), 'ytdlp' => function_exists('find_ytdlp') ? find_ytdlp() : null,
+        'ytdlp_kind' => function_exists('ytdlp_kind') && find_ytdlp() ? ytdlp_kind() : null, 'ytdlp_off' => !YTDLP,
+        'ytdlp_python' => function_exists('ytdlp_kind') && find_ytdlp() && ytdlp_kind() === 'python' ? ytdlp_python() : null]));
     if (!exec_available()) {
         $st = load_state();
         if (empty($st['exec_alerted'])) {
@@ -2683,6 +3025,7 @@ function run_manager(): void
     if (!$lk || !flock($lk, LOCK_EX | LOCK_NB)) return; // the previous one is still uploading
     stop_conversions_check();
     manager_checks();
+    if (function_exists('status_tick')) status_tick();
     process_secret_setups();
     check_token_health();
     if (function_exists('process_gap_repairs')) process_gap_repairs();
@@ -2693,6 +3036,8 @@ function run_manager(): void
     process_uploads();
     if (function_exists('process_clips')) process_clips();
     process_storage_rules();
+    if (function_exists('process_channel_images')) process_channel_images();
+    if (function_exists('process_previews')) process_previews();
     flock($lk, LOCK_UN);
 }
 
@@ -2863,8 +3208,9 @@ function finalize(array $s, string $display, string $chanDir): void
             return sprintf('Changed at %s:  "%s" (%s)', gmdate('H:i:s', (int)$c['video']), $c['title'], $c['game']);
         }, $s['changes'] ?? []),
         'Started:          ' . date('Y-m-d H:i', strtotime($s['started_at'])),
+        ...(!empty($s['video_start']) && $s['video_start'] - strtotime($s['started_at']) > 300 ? ['Recorded from:    ' . date('Y-m-d H:i', (int)$s['video_start']) . ' (switched on during the stream)'] : []),
         'Ended (approx):   ' . date('Y-m-d H:i'),
-        'Stream length:    ' . gmdate('H:i:s', max(0, $wall)) . ' (approx.)',
+        'Stream length:    ' . ($wall >= 86400 ? intdiv($wall, 86400) . ' days ' : '') . gmdate('H:i:s', max(0, $wall) % 86400) . ' (approx.)',
         'Recorded video:   ' . gmdate('H:i:s', (int)$s['seconds']),
         sprintf('File size:        %.1f MB', $s['bytes'] / 1048576),
         "Gaps:             {$s['gaps']} ({$s['missing_segments']} segments missing)",
