@@ -43,12 +43,27 @@ if ($ff !== '' && exec_available()) {
     }
     $joined = '';
     foreach ([0, 1] as $i) {
-        $j = av_mux($ff, $d, file_get_contents("$d/v/init.mp4") . file_get_contents("$d/v/i$i.m4s"), file_get_contents("$d/a/init.mp4") . file_get_contents("$d/a/i$i.m4s"));
+        // The sound as YouTube can send it: pieces whose own clock restarts at 0 (raw AAC here).
+        @exec(escapeshellarg($ff) . ' -v error -ss ' . ($i * 2) . ' -t 2 -i ' . escapeshellarg("$d/src.mp4") . ' -map 0:a -c copy -f adts ' . escapeshellarg("$d/a$i.aac"));
+        $j = av_mux($ff, $d, file_get_contents("$d/v/init.mp4") . file_get_contents("$d/v/i$i.m4s"), file_get_contents("$d/a$i.aac"), $i * 2.0);
         check($j !== null && $j[0] === "\x47", "piece $i joined into MPEG-TS");
         $joined .= (string)$j;
     }
     file_put_contents("$d/part.ts", $joined);
     $probe = (string)@shell_exec('ffprobe -v error -show_entries stream=codec_type -of csv=p=0 ' . escapeshellarg("$d/part.ts") . ' 2>/dev/null');
     same(array_values(array_unique(preg_split('/\s+/', trim($probe)))), ['video', 'audio'], 'the joined part has picture and sound');
+    $conv = (string)@shell_exec(escapeshellarg($ff) . ' -hide_banner -loglevel warning -i ' . escapeshellarg("$d/part.ts") . ' -c copy -f mp4 -y ' . escapeshellarg("$d/out.mp4") . ' 2>&1');
+    check(strpos($conv, 'discontinuity') === false && strpos($conv, 'corrupt') === false, 'joined pieces follow each other (no jumps, no "corrupt" boundaries)');
     check(av_mux($ff, $d, 'not a video', null) === null && ($GLOBALS['avError'] ?? '') !== '', 'a broken piece is reported, not written');
 }
+
+// A conversion log that ffmpeg floods with the same warning is kept short: its start and its newest lines.
+$d = temp_dir();
+$GLOBALS['logFile'] = "$d/recorder.log";
+file_put_contents("$d/conversion.log", "FIRST: what went wrong\n" . str_repeat("[aost#0:1/copy] Non-monotonic DTS; changing to 86017.\n", 60000) . "LAST line\n");
+conversion_log_trim($d);
+$t = file_get_contents("$d/conversion.log");
+check(filesize("$d/conversion.log") < 200000, 'flooded conversion log shortened');
+check(strpos($t, 'FIRST: what went wrong') === 0 && strpos($t, 'LAST line') !== false && strpos($t, 'left out by the recorder') !== false, 'its start, a note and its newest lines are kept');
+$h = fopen("$d/conversion.log", 'a'); fwrite($h, "after trim\n"); fclose($h);
+check(substr(file_get_contents("$d/conversion.log"), -11) === "after trim\n", 'ffmpeg goes on writing at the new end');

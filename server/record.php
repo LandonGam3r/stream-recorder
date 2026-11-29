@@ -624,7 +624,7 @@ while (true) {
                         if ($aData === null || $ca !== 200) $aData = null;
                         elseif ($audioMap['init']) $aData = hls_init_bytes($initCache, $audioMap['init']) . $aData;
                     }
-                    $joined = av_mux($ffAv, $recDir, $vInit . $data, $aData);
+                    $joined = av_mux($ffAv, $recDir, $vInit . $data, $aData, (float)$state['seconds']);
                     if ($joined === null) {
                         if (empty($state['av_failed_logged'])) { $state['av_failed_logged'] = true; logmsg('Joining picture and sound failed: ' . ($GLOBALS['avError'] ?? '?') . ' - keeping the picture'); }
                         if ($vInit !== '') { $state['missing_segments']++; $newPart = true; continue; }   // fMP4 pieces can't go into a TS part
@@ -1223,18 +1223,22 @@ function hls_init_bytes(array &$cache, string $url): string
 }
 
 /**
- * One piece of picture and (when there) one piece of sound joined into MPEG-TS with their original timestamps,
- * so consecutive pieces simply follow each other in the part file. Null when ffmpeg fails ($GLOBALS['avError']).
+ * One piece of picture and (when there) one piece of sound of the same moment joined into MPEG-TS. Both start at
+ * the piece's own start (YouTube's sound pieces can restart their clock at 0), and the piece is placed at $at seconds,
+ * so consecutive pieces follow each other in the part file. Null when ffmpeg fails ($GLOBALS['avError']).
  */
-function av_mux(string $ff, string $recDir, string $video, ?string $audio): ?string
+function av_mux(string $ff, string $recDir, string $video, ?string $audio, float $at = 0.0): ?string
 {
     $t = "$recDir/.av";
     if (!is_dir($t)) @mkdir($t, 0700, true);
     file_put_contents("$t/v", $video);
     if ($audio !== null) file_put_contents("$t/a", $audio);
-    $cmd = escapeshellarg($ff) . ' -nostdin -hide_banner -loglevel error -y -copyts -i ' . escapeshellarg("$t/v")
+    // initial_discontinuity: each piece restarts the TS packet counters on purpose; this tells players (and the
+    // conversion) so, instead of them reporting every piece boundary as damage.
+    $cmd = escapeshellarg($ff) . ' -nostdin -hide_banner -loglevel error -y -i ' . escapeshellarg("$t/v")
         . ($audio !== null ? ' -i ' . escapeshellarg("$t/a") . ' -map 0:v:0 -map 1:a:0' : ' -map 0:v:0 -map 0:a?')
-        . ' -c copy -muxdelay 0 -muxpreload 0 -f mpegts ' . escapeshellarg("$t/o.ts") . ' 2>&1';
+        . ' -c copy -output_ts_offset ' . sprintf('%.3f', max(0.0, $at)) . ' -muxdelay 0 -muxpreload 0 -mpegts_flags +initial_discontinuity -f mpegts '
+        . escapeshellarg("$t/o.ts") . ' 2>&1';
     $out = [];
     $rc = 1;
     @exec($cmd, $out, $rc);
@@ -1889,7 +1893,7 @@ function process_conversions(): void
         $tries = (int)($j['tries'] ?? 0);
 
         if (!empty($j['started'])) {
-            if (conversion_running($dir, $j)) break; // still busy: check again next run
+            if (conversion_running($dir, $j)) { conversion_log_trim($dir); break; } // still busy: check again next run
 
             $result = finish_conversion($dir, $tries, (float)$j['seconds'], (int)$j['started']);
             if ($result === 'killed') {
@@ -2040,7 +2044,7 @@ function start_conversion(string $dir, int $attempt): bool
     file_put_contents($list, implode("\n", array_map(function ($f) {
         return "file '" . str_replace("'", "'\\''", $f) . "'";
     }, $sources)) . "\n");
-    foreach ([$part, $prog, "$dir/.convert_exit", "$dir/.convert_pid"] as $f) @unlink($f);
+    foreach ([$part, $prog, "$dir/.convert_exit", "$dir/.convert_pid", "$dir/conversion.log"] as $f) @unlink($f);
 
     $speed = CONVERT_SPEED > 0 && ffmpeg_has_readrate($ff) ? (float)CONVERT_SPEED : 0;
     if (CONVERT_SPEED > 0 && !$speed) logmsg('This ffmpeg version has no speed limit option (-readrate) - converting at full speed');
@@ -2053,7 +2057,7 @@ function start_conversion(string $dir, int $attempt): bool
         . ' -fflags +genpts -f concat -safe 0 -i ' . escapeshellarg($list)
         . ' -map 0:v? -map 0:a? -c copy -bsf:a aac_adtstoasc -avoid_negative_ts make_zero'
         . (CONVERT_FRAGMENTED ? ' -movflags +frag_keyframe+empty_moov+default_base_moof' : '')
-        . ' ' . escapeshellarg($part) . ' 2> ' . escapeshellarg("$dir/conversion.log") . ' < /dev/null';
+        . ' ' . escapeshellarg($part) . ' 2>> ' . escapeshellarg("$dir/conversion.log") . ' < /dev/null';   // appended: conversion_log_trim() can shorten it
     // The wrapper notes its pid and, when ffmpeg ends, ffmpeg's exit code.
     $exitF = escapeshellarg("$dir/.convert_exit");
     $inner = 'echo $$ > ' . escapeshellarg("$dir/.convert_pid") . '; ' . $ffcmd
@@ -2078,6 +2082,28 @@ function ffmpeg_has_readrate(string $ff): bool
     $ok = (int)($out[0] ?? 0) > 0;
     @file_put_contents($cache, json_encode(['id' => $id, 'ok' => $ok]));
     return $ok;
+}
+
+/**
+ * ffmpeg can repeat the same warning millions of times on a damaged recording. Keeps conversion.log small:
+ * past 2 MB, only its start (which shows what's wrong) and from then on its newest lines are kept.
+ */
+function conversion_log_trim(string $dir): void
+{
+    $log = "$dir/conversion.log";
+    $size = (int)@filesize($log);
+    if ($size <= 2 * 1048576) return;
+    $head = (string)@file_get_contents($log, false, null, 0, 65536);
+    $head = substr($head, 0, (int)strrpos($head, "\n") + 1);
+    $tail = (string)@file_get_contents($log, false, null, $size - 65536);
+    $tail = substr($tail, (int)strpos($tail, "\n") + 1);
+    $note = sprintf("\n[... %.1f MB of repeated ffmpeg messages left out by the recorder (%s) ...]\n\n", ($size - strlen($head) - strlen($tail)) / 1048576, date('H:i:s'));
+    // ffmpeg appends (2>>), so after this it simply goes on writing at the new end.
+    file_put_contents($log, $head . $note . $tail, LOCK_EX);
+    if (empty($GLOBALS['convLogTrimNoted'][$dir])) {
+        $GLOBALS['convLogTrimNoted'][$dir] = true;
+        logmsg('MP4 conversion of ' . basename($dir) . ': ffmpeg keeps repeating warnings - conversion.log is kept short (its start shows what is wrong)');
+    }
 }
 
 /**
