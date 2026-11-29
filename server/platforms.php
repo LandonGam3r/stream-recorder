@@ -648,7 +648,11 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
         $h = (int)($f['height'] ?? 0);
         if ($cap && $h > $cap) $h = -2 - $h / 10000;    // above the wanted quality: only if nothing else (the smallest then)
         if (($f['vcodec'] ?? '') === 'none') {   // sound only: last choice as the video, but kept as the sound track
-            $abr = (float)($f['abr'] ?? $f['tbr'] ?? 0);
+            // Plain AAC (mp4a.40.2) first: it travels inside the recording's pieces without trouble and sounds better than
+            // YouTube's low-rate HE-AAC (mp4a.40.5/29). Then the highest bitrate (often not given for live streams).
+            $ac = (string)($f['acodec'] ?? '');
+            $abr = (preg_match('/^mp4a\.40\.2$/', $ac) ? 1e6 : (preg_match('/^mp4a\.40\.(5|29)$/', $ac) ? 0 : 5e5))
+                + (float)($f['abr'] ?? $f['tbr'] ?? 0) + (preg_match('#/itag/234/#', (string)$f['url']) ? 1 : 0);
             if ($abr > $bestA) { $bestA = $abr; $audio = (string)$f['url']; }
             $h = -1000000;
         }

@@ -48,12 +48,21 @@ if ($ff !== '' && exec_available()) {
         $j = av_mux($ff, $d, file_get_contents("$d/v/init.mp4") . file_get_contents("$d/v/i$i.m4s"), file_get_contents("$d/a$i.aac"), $i * 2.0);
         check($j !== null && $j[0] === "\x47", "piece $i joined into MPEG-TS");
         $joined .= (string)$j;
+        if ($i === 0) $firstPiece = (string)$j;
     }
     file_put_contents("$d/part.ts", $joined);
     $probe = (string)@shell_exec('ffprobe -v error -show_entries stream=codec_type -of csv=p=0 ' . escapeshellarg("$d/part.ts") . ' 2>/dev/null');
     same(array_values(array_unique(preg_split('/\s+/', trim($probe)))), ['video', 'audio'], 'the joined part has picture and sound');
     $conv = (string)@shell_exec(escapeshellarg($ff) . ' -hide_banner -loglevel warning -i ' . escapeshellarg("$d/part.ts") . ' -c copy -f mp4 -y ' . escapeshellarg("$d/out.mp4") . ' 2>&1');
     check(strpos($conv, 'discontinuity') === false && strpos($conv, 'corrupt') === false, 'joined pieces follow each other (no jumps, no "corrupt" boundaries)');
+    $sp = av_sound_problem($ff, $d, $firstPiece); check($sp === null, 'the joined sound decodes cleanly' . ($sp ? ": $sp" : ''));
+    // Rebuilt sound headers (the rescue for sound frames that lost their description): still the same, clean sound.
+    $reb = av_mux($ff, $d, file_get_contents("$d/v/init.mp4") . file_get_contents("$d/v/i0.m4s"), file_get_contents("$d/a0.aac"), 0.0, 'rebuild');
+    check($reb !== null && av_sound_problem($ff, $d, $reb) === null, 'sound with rebuilt headers decodes cleanly');
+    $none = av_mux($ff, $d, file_get_contents("$d/v/init.mp4") . file_get_contents("$d/v/i0.m4s"), file_get_contents("$d/a0.aac"), 0.0, 'none');
+    $nf = "$d/none.ts";
+    check($none !== null && file_put_contents($nf, $none) > 0, 'picture-only piece');
+    check(trim((string)@shell_exec('ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 ' . escapeshellarg($nf) . ' 2>/dev/null')) === '', 'picture-only piece has no sound track');
     check(av_mux($ff, $d, 'not a video', null) === null && ($GLOBALS['avError'] ?? '') !== '', 'a broken piece is reported, not written');
 }
 
