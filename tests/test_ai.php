@@ -85,5 +85,10 @@ check(is_file("$dg/2001-W02.none"), 'digest: an empty past week is not tried aga
 $thisWeek = date('o-\WW');
 ai_digest($thisWeek, true);
 check(!is_file("$dg/$thisWeek.none"), 'digest: an empty week in progress can still be written later');
-foreach (glob("$dg/{*,.last.json}", GLOB_BRACE) ?: [] as $f) @unlink($f);
+foreach (glob("$dg/{*,.last.json,.again}", GLOB_BRACE) ?: [] as $f) @unlink($f);
 @rmdir($dg);
+
+// Digest headline (alert text and the Home card)
+same(ai_digest_headline("# Week 48: reactor floods and a raid\n\nText"), 'Reactor floods and a raid', 'digest headline: "Week 48:" left out, capital kept');
+same(ai_digest_headline("## 2026-W48 - A calm week\n"), 'A calm week', 'digest headline: week code left out');
+same(ai_digest_headline("No heading here"), '', 'digest headline: none');

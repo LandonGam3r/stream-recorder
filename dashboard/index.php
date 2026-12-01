@@ -26,7 +26,7 @@ foreach ([
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
-const DASHBOARD_VERSION = '2.2.0';
+const DASHBOARD_VERSION = '2.3.0';
 
 /** Before the first cron run: the cron line to add and what the web server already has. No secrets in it. */
 function first_setup_page(): void
@@ -707,6 +707,29 @@ function ai_info(string $d, float &$spent): ?array
     ];
 }
 
+/** The newest digest for the Home card: headline, the first lines, which streamers. */
+function digest_card(string $dir, string $week): ?array
+{
+    $md = (string)@file_get_contents("$dir/$week.md");
+    if ($md === '') return null;
+    $title = preg_match('/^#{1,3}\s+(.+)$/m', $md, $m) ? trim(preg_replace('/^(weekly digest|week \d+|\d{4}-W\d\d)\s*[:·-]\s*/i', '', trim($m[1], " *"))) : '';
+    $intro = '';
+    foreach (preg_split('/\n\s*\n/', $md) as $p) {
+        $p = trim($p);
+        if ($p === '' || $p[0] === '#' || $p[0] === '*' || $p[0] === '-' || $p[0] === '|') continue;
+        $intro = trim(preg_replace('/[*_`]+/', '', preg_replace('/\s+/', ' ', $p)));
+        break;
+    }
+    $j = read_json("$dir/$week.json");
+    $who = is_array($j['streamers'] ?? null) ? $j['streamers'] : [];
+    if (!$who && preg_match_all('/^##\s+(.+)$/m', $md, $mm)) {   // digests from before 2.3: the streamers' sections
+        foreach ($mm[1] as $h) { $h = trim($h, " *"); if (!preg_match('/^(coming up|overview|highlights?|this week)/i', $h)) $who[$h] = null; }
+    }
+    return ['week' => $week, 'made' => (int)filemtime("$dir/$week.md"), 'partial' => is_file("$dir/$week.partial"),
+        'title' => mb_substr(mb_strtoupper(mb_substr($title, 0, 1)) . mb_substr($title, 1), 0, 140), 'intro' => mb_substr($intro, 0, 420) . (mb_strlen($intro) > 420 ? '…' : ''),
+        'streams' => isset($j['streams']) ? (int)$j['streams'] : null, 'streamers' => array_slice($who, 0, 8, true)];
+}
+
 /** AI summary settings and key status for the dashboard. */
 function ai_status(float $spent): array
 {
@@ -715,7 +738,7 @@ function ai_status(float $spent): array
     foreach (SUMMARY_MODELS as $id => $m) $models[] = ['id' => $id, 'name' => $m['name']];
     $digests = [];
     foreach (array_reverse(glob(REC_DIR . '/recordings/.digests/*.md') ?: []) as $f) $digests[] = ['week' => basename($f, '.md'), 'made' => filemtime($f)];
-    return ['available' => true, 'settings' => summary_settings(REC_DIR), 'key' => summary_key_status(REC_DIR),
+    return ['available' => true, 'digest_latest' => $digests ? digest_card(REC_DIR . '/recordings/.digests', $digests[0]['week']) : null, 'settings' => summary_settings(REC_DIR), 'key' => summary_key_status(REC_DIR),
         'models' => $models, 'spent' => round($spent, 4), 'extras' => function_exists('ai_extras_prompt'),
         'digests' => array_slice($digests, 0, 12), 'digest_pending' => is_file(REC_DIR . '/recordings/.digests/.again'),
         'digest_last' => read_json(REC_DIR . '/recordings/.digests/.last.json') ?: null,
@@ -2335,6 +2358,47 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .liveinfo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .livename { display: flex; gap: 10px; align-items: center; }
   .livebadge, .slive { color: #fff; background: #e5484d; border-radius: 99px; padding: 2px 8px; font-size: 11px; font-weight: 700; }
+  /* Alerts, 2.3: one row style on Home and the Alerts page; new ones tinted and bold, the rest dimmed while there are new ones. */
+  .alertscard.hasnew { border-color: #5b4fb0; box-shadow: inset 3px 0 0 var(--accent); }
+  .alertscard .panelhead b, .alertspage h1 { display: inline-flex; align-items: center; gap: 8px; }
+  .newcount { background: var(--accent); color: #111; border-radius: 99px; padding: 1px 8px; font-size: 12px; font-weight: 650; }
+  .alinks { display: flex; gap: 14px; align-items: center; }
+  .linkish { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: #b3a6ff; cursor: pointer; }
+  .linkish:hover { color: #d2c9ff; text-decoration: underline; }
+  .alist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .arow { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 8px; }
+  .arow.new { background: #1f1b33; } .arow.new .adetail { color: var(--text); font-weight: 650; }
+  .alist.dimold .arow:not(.new) { opacity: .62; }
+  .arow .apic { width: 30px; height: 30px; border-radius: 50%; background: #2a2f3a; }
+  .arow .atxt { min-width: 0; }
+  .arow .atop { display: flex; gap: 7px; align-items: center; font-size: 13px; min-width: 0; }
+  .arow .atop b { font-weight: 600; white-space: nowrap; } .arow.new .atop b { color: #b3a6ff; }
+  .arow .atop .muted { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .arow .alink { display: block; max-width: 100%; background: none; border: 0; padding: 0; font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+  .arow .alink:hover { color: #d2c9ff; text-decoration: underline; }
+  .arow .adetail { color: #c9cbd6; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+  .arow .awhen { color: var(--muted); font-size: 12px; white-space: nowrap; align-self: flex-start; padding-top: 2px; font-variant-numeric: tabular-nums; }
+  .arow .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+  .arow .dot.warning { background: var(--warn); } .arow .dot.success { background: var(--ok); } .arow .dot.info { background: #6cb6ff; }
+  .alertspage .arow { align-items: start; padding: 10px 10px; } .alertspage .adetail { white-space: normal; }
+  .alertspage details { margin-top: 4px; } .alertspage summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  .alertspage pre { white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #c3c8d1; margin: 6px 0 0; }
+  .alertspage .atxt > .linkish { margin-top: 6px; }
+  .alertspage h1 { margin: 0; font-size: 26px; }
+  /* Weekly digest on Home */
+  .digestcard { display: flex; gap: 24px; align-items: stretch; padding: 20px 22px; }
+  .digestcard.unread { border-color: #3a3170; }
+  .digestcard .dmain { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .digestcard .dtitle { font-size: 20px; }
+  .digestcard .dintro { margin: 0; color: #c9cbd6; line-height: 1.55; max-width: 780px; }
+  .digestcard .drow { display: flex; gap: 10px; margin-top: 4px; flex-wrap: wrap; }
+  .digestcard .drow .act { font-size: 13px; padding: 6px 12px; border-radius: 8px; text-decoration: none; }
+  .act.primary { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 650; }
+  .digestcard .dside { flex: none; width: 250px; display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--line); padding-left: 22px; }
+  .digestcard .dwho { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .digestcard .dwho span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 760px) { .digestcard { flex-direction: column; } .digestcard .dside { width: auto; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 12px; } }
+  #digestHome:empty { display: none; }
   .minialerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
   .minialerts li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
   .minialerts li:first-child { border-top: 0; }
@@ -2432,6 +2496,34 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
 .syspill.warn { background: rgba(245,196,81,.13); color: #f5c451; border-color: rgba(245,196,81,.3); }
 .syspill.bad { background: rgba(240,90,90,.14); color: #ff8a8a; border-color: rgba(240,90,90,.35); }
 .syspill:hover { filter: brightness(1.15); }
+/* Header, 2.3: the job that is running now (not on Home, which shows it itself) with a progress line along the header's bottom edge,
+   and a new alert, once, as a second part of the status pill (on every page). */
+header { position: relative; }
+.hleft { flex: 0 1 auto; }
+.hmid { flex: 1 1 auto; display: flex; justify-content: center; min-width: 0; }
+.jobpill { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 13px; border-radius: 99px; font-size: 12.5px; color: #cfc6ff; text-decoration: none;
+  background: rgba(143,124,255,.12); border: 1px solid rgba(143,124,255,.35); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jobpill:hover { background: rgba(143,124,255,.2); }
+.jobpill .jdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.jobpill #jobText { overflow: hidden; text-overflow: ellipsis; } .jobpill .more { color: #9d93d9; }
+.jobline { position: absolute; left: 0; bottom: -1px; height: 3px; background: var(--accent); transition: width 1s linear; border-radius: 0 2px 2px 0; }
+.pillwrap { display: inline-flex; align-items: stretch; border-radius: 99px; overflow: hidden; min-width: 0; }
+.pillwrap.joined .syspill { border-radius: 99px 0 0 99px; }
+.alertseg { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: 12.5px; color: #f5c451; background: rgba(245,196,81,.16); text-decoration: none;
+  white-space: nowrap; border-radius: 0 99px 99px 0; max-width: 0; transition: max-width .45s ease; overflow: hidden; }
+.alertseg.show { max-width: 140px; } .alertseg.wide { max-width: clamp(160px, calc(100vw - 1020px), 460px); }
+header.alerting .hmid { display: none; }   /* the job pill steps aside while an alert scrolls */
+.alertseg .tk { overflow: hidden; min-width: 0; width: 0; color: #f3dfa8; transition: width .45s ease; }
+.alertseg.wide .tk { width: clamp(50px, calc(100vw - 1150px), 340px); }
+.alertseg .tk > span { display: inline-block; padding-left: 100%; }
+.alertseg.wide .tk > span { animation: tk var(--tkdur, 10s) linear 1 forwards; }
+@keyframes tk { from { transform: translateX(0); } to { transform: translateX(-100%); } }
+@media (max-width: 1000px) { .hmid { display: none; } .jobline { display: none; }
+  .alertseg.wide { max-width: calc(100vw - 420px); } .alertseg.wide .tk { width: calc(100vw - 540px); } }
+@media (max-width: 760px) {   /* phones: the brand name and status text make room for the alert */
+  header.alerting .brand span, header.alerting #sysText { display: none; }
+  .alertseg.wide { max-width: calc(100vw - 110px); } .alertseg.wide .tk { width: calc(100vw - 230px); } }
+@media (prefers-reduced-motion: reduce) { .alertseg, .alertseg .tk, .jobline { transition: none; } .alertseg.wide .tk > span { animation: none; padding-left: 0; } }
 header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center; }
 .mainnav .logout { margin-left: 8px; background: transparent; color: #ff9b9b; border: 1px solid rgba(240,90,90,.45); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
 .mainnav .logout:hover { background: rgba(240,90,90,.12); }
@@ -2450,8 +2542,10 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
 <header>
   <div class="hleft">
     <a class="brand" href="#home"><img src="<?= htmlspecialchars(FAVICON) ?>" alt=""><span>Stream Recorder™</span></a>
-    <a class="syspill" id="sysPill" href="#status" title="Open the status page"><span class="sdot"></span><span id="sysText">Checking…</span></a>
+    <span class="pillwrap" id="pillWrap"><a class="syspill" id="sysPill" href="#status" title="Open the status page"><span class="sdot"></span><span id="sysText">Checking…</span></a><a class="alertseg" id="alertSeg" href="#alerts" hidden><b id="alertSegHead">New alert</b><span class="tk" id="alertSegTk"><span id="alertSegText"></span></span></a></span>
   </div>
+  <div class="hmid"><a class="jobpill" id="jobPill" hidden><span class="jdot"></span><span id="jobText"></span></a></div>
+  <div class="jobline" id="jobLine" hidden></div>
   <nav class="mainnav" aria-label="Pages">
     <a href="#home" data-nav="home">Home</a>
     <a href="#streamers" data-nav="streamers">Streamers</a>
@@ -2472,6 +2566,7 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
     <div class="bigtiles" id="bigTiles"></div>
     <div id="scanAsks"></div>
     <div id="liveNow"></div>
+    <div id="digestHome"></div>
     <div class="homerow"><div id="alertsMini"></div><div id="io"></div></div>
   </section>
 
@@ -2560,28 +2655,16 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
     if (!alerts || !alerts.length) return 0;
     const seen = getSeen();
     const fresh = alerts.filter(a => parseFloat(a.id) > seen).length;
-    const card = el('div', 'card alerts');
-    const head = el('div', 'card-head');
-    const left = el('div'); left.style.display = 'flex'; left.style.gap = '10px'; left.style.alignItems = 'center';
-    left.append(el('h2', null, 'Alerts'));
-    if (fresh) left.append(el('span', 'badge badge-new', fresh + ' new'));
-    const right = el('div'); right.style.display = 'flex'; right.style.gap = '6px';
-    if (fresh) { const b = el('button', 'linkbtn', 'Mark all as read'); b.onclick = () => { setSeen(parseFloat(alerts[0].id)); load(); }; right.append(b); }
-    if (alerts.length > 5) { const b = el('button', 'linkbtn', showAll ? 'Show fewer' : 'Show all ' + alerts.length); b.onclick = () => { showAll = !showAll; load(); }; right.append(b); }
-    head.append(left, right); card.append(head);
-    (showAll ? alerts : alerts.slice(0, Math.max(5, fresh))).forEach(a => {
-      const row = el('div', 'alert ' + a.level + (parseFloat(a.id) > seen ? ' new' : ''));
-      row.append(el('div', 'dot'));
-      const mid = el('div');
-      mid.append(el('div', 'subj', a.subject.replace(/^\[Recorder\]\s*/, '')));
-      const meta = el('div', 'meta', a.channel || '');
-      mid.append(meta);
-      const d = el('details'); d.dataset.key = 'alert:' + a.id; d.append(el('summary', null, 'Details'), el('pre', null, a.body)); mid.append(d);
-      row.append(mid);
-      const t = Math.floor(new Date(a.time.replace(' ', 'T')).getTime() / 1000);
-      row.append(el('div', 'when', isNaN(t) ? a.time : a.time.slice(5, 16).replace('-', '/')));
-      card.append(row);
-    });
+    const card = el('div', 'panel alertscard alertspage' + (fresh ? ' hasnew' : ''));
+    const head = el('div', 'panelhead');
+    const h = el('h1', null, 'Alerts'); if (fresh) h.append(el('span', 'newcount', fresh + ' new'));
+    const right = el('span', 'alinks');
+    if (fresh) { const b = el('button', 'linkish', 'Mark all as read'); b.type = 'button'; b.onclick = () => { setSeen(parseFloat(alerts[0].id)); load(); }; right.append(b); }
+    if (alerts.length > 12) { const b = el('button', 'linkish', showAll ? 'Show fewer' : 'Show all ' + alerts.length); b.type = 'button'; b.onclick = () => { showAll = !showAll; load(); }; right.append(b); }
+    head.append(h, right); card.append(head);
+    const ul = el('ul', 'alist' + (fresh ? ' dimold' : ''));
+    (showAll ? alerts : alerts.slice(0, Math.max(12, fresh))).forEach(a => ul.append(alertRow(a, lastData, seen, true)));
+    card.append(ul);
     box.append(card);
     return fresh;
   }
@@ -3634,7 +3717,7 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
         const ctx = { picture(href) {
           if (/^https?:/.test(href)) return null;
           const p = resolve(href.split('#')[0]);
-          return /^docs\/images\/[A-Za-z0-9_-]+\.(png|jpg|gif|webp)$/.test(p) ? '?guide=img&path=' + encodeURIComponent(p) : null;
+          return /^docs\/images\/[A-Za-z0-9_-]+\.(png|jpg|gif|webp)$/.test(p) ? '?guide=img&path=' + encodeURIComponent(p) + '&v=' + encodeURIComponent(((lastData || {}).version || {}).dashboard || '') : null;
         }, link(a, href, img) {
           if (/^https?:\/\//.test(href)) { a.href = href; a.target = '_blank'; a.rel = 'noopener'; return; }
           if (href[0] === '#') { a.href = '#'; a.onclick = e => { e.preventDefault(); const t = body.querySelector('#g-' + CSS.escape(href.slice(1))); if (t) t.scrollIntoView({ behavior: 'smooth' }); }; return; }
@@ -4081,7 +4164,60 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
   }
   const badgeFor = c => !c.enabled ? (c.wrapping_up ? ['b-warn', 'Stopping…'] : ['b-off', 'Off']) : c.recording ? ['b-live', 'Recording'] : c.not_found ? ['b-warn', 'Not found'] : c.stale ? ['b-warn', 'No sign of life'] : ['b-idle', 'Waiting for stream'];
 
+  // ---- header: the running job (not on Home), and a new alert once (every page)
+  function renderHeaderJob(data) {
+    const jobs = [], waiting = [];
+    data.channels.forEach(c => c.recordings.forEach(r => {
+      const who = shortName(c), href = '#s/' + encodeURIComponent(c.name), what = r.title || r.folder;
+      if (r.convert && r.convert.state === 'running') jobs.push({ text: 'Converting ' + who, pct: r.convert.pct, eta: r.convert.eta_min, href, title: 'Converting to MP4: ' + who + ' · ' + what });
+      else if (r.convert) waiting.push('conversion of ' + who + ' (' + r.convert.state + ')');
+      if (r.upload && r.upload.started && !r.upload.error && r.upload.size) jobs.push({ text: 'Uploading ' + who + ' to YouTube', pct: 100 * r.upload.offset / r.upload.size, eta: null, href, title: 'Uploading to YouTube: ' + who + ' · ' + what });
+      else if (r.upload) waiting.push('upload of ' + who + (r.upload.error ? ' (waiting: ' + r.upload.error + ')' : ' (queued)'));
+    }));
+    const pill = $('#jobPill'), line = $('#jobLine');
+    if (!jobs.length || route.view === 'home') { pill.hidden = true; line.hidden = true; return; }
+    const j = jobs[0], pct = j.pct != null ? Math.max(0, Math.min(100, j.pct)) : null, more = jobs.length - 1 + waiting.length;
+    const t = $('#jobText'); t.replaceChildren(j.text + (pct != null ? ' · ' + pct.toFixed(0) + '%' : '') + (j.eta ? ' · about ' + j.eta + ' min left' : ''));
+    if (more) t.append(el('span', 'more', ' · +' + more + ' more'));
+    pill.href = j.href;
+    pill.title = [j.title].concat(jobs.slice(1).map(x => x.title + (x.pct != null ? ' · ' + x.pct.toFixed(0) + '%' : '')), waiting.map(w => 'Next: ' + w)).join('\n');
+    pill.hidden = false;
+    line.hidden = pct == null; if (pct != null) line.style.width = pct + '%';
+  }
+  const ANNOUNCED_KEY = 'recdash-alerts-announced';
+  let segBusy = false;
+  function announceAlerts(data) {
+    const top = data.alerts[0]; if (!top || segBusy) return;
+    const topId = parseFloat(top.id);
+    let ann = NaN; try { ann = parseFloat(localStorage.getItem(ANNOUNCED_KEY)); } catch (e) {}
+    const remember = () => { try { localStorage.setItem(ANNOUNCED_KEY, String(topId)); } catch (e) {} };
+    if (isNaN(ann)) { remember(); return; }            // first visit in this browser: nothing old is announced
+    if (topId <= ann) return;
+    const fresh = data.alerts.filter(a => parseFloat(a.id) > Math.max(ann, getSeen()));
+    remember();
+    if (!fresh.length) return;
+    const a = fresh[0], wrap = $('#pillWrap'), seg = $('#alertSeg'), span = $('#alertSegText');
+    const ch = data.channels.find(c => c.name === a.channel);
+    const d = new Date((a.time || '').replace(' ', 'T'));
+    const text = a.subject.replace(/^\[Recorder\]\s*/, '') + (ch ? ' · ' + shortName(ch) : '') + (isNaN(d) ? '' : ' · ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    $('#alertSegHead').textContent = fresh.length > 1 ? fresh.length + ' new alerts' : 'New alert';
+    span.textContent = text; seg.title = text + ' - open the alerts';
+    seg.style.setProperty('--tkdur', Math.max(6, Math.min(20, text.length * 0.13)) + 's');
+    const hdr = document.querySelector('header');
+    segBusy = true; seg.hidden = false; wrap.classList.add('joined');
+    const end = () => { seg.classList.remove('wide'); setTimeout(() => { hdr.classList.remove('alerting'); seg.classList.remove('show'); setTimeout(() => { seg.hidden = true; wrap.classList.remove('joined'); segBusy = false; }, 500); }, 400); };
+    requestAnimationFrame(() => requestAnimationFrame(() => seg.classList.add('show')));
+    setTimeout(() => {
+      hdr.classList.add('alerting');
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { seg.classList.add('wide'); setTimeout(end, 6000); return; }
+      seg.classList.add('wide');
+      span.addEventListener('animationend', () => setTimeout(end, 300), { once: true });
+    }, 1400);
+  }
+
   function renderViews(data, freshAlerts) {
+    renderHeaderJob(data);
+    announceAlerts(data);
     document.querySelectorAll('.view').forEach(v => { v.hidden = v.dataset.view !== route.view; });
     document.querySelectorAll('.mainnav a').forEach(a => a.classList.toggle('on', a.dataset.nav === (route.view === 'streamer' ? 'streamers' : route.view)));
     const v = data.version || {};
@@ -4122,31 +4258,90 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
     });
     ln.append(lb);
     }
-    // A few recent alerts
+    // Weekly digest (from Monday, for a week)
+    renderDigestHome(data);
+    // A few recent alerts: new ones stand out, like on the Alerts page
     const am = $('#alertsMini'); am.replaceChildren();
-    const ab = el('div', 'panel'); const ah = el('div', 'panelhead'); ah.append(el('b', null, 'Alerts' + (freshAlerts ? ' · ' + freshAlerts + ' new' : ''))); const al = el('a', null, 'All ' + data.alerts.length); al.href = '#alerts'; ah.append(al); ab.append(ah);
-    const ul = el('ul', 'minialerts');
-    data.alerts.slice(0, 6).forEach(a => {
-      // "Summary ready: <title>" / "<name> streamed: <title>": what happened on top, the title below it on one line.
-      const subj = a.subject.replace(/^\[Recorder\]\s*/, '');
-      const ch = data.channels.find(c => c.name === a.channel);
-      const m = /^(.*?): (.+)$/.exec(subj);
-      let what = m ? m[1] : subj, detail = m ? m[2] : '';
-      if (/ streamed$/.test(what)) what = 'Stream recorded';
-      const li = el('li'); li.title = subj;
-      const pic = ch ? avatar(ch, 30) : el('span', 'dot ' + a.level);
-      const txt = el('div', 'mtxt');
-      const top = el('div', 'mtop'); top.append(el('span', 'dot ' + a.level), el('b', null, what));
-      if (ch) top.append(el('span', 'muted', shortName(ch)));
-      txt.append(top);
-      if (detail) txt.append(el('div', 'mdetail', detail));
-      const t = (a.time || '').replace(' ', 'T'), d = new Date(t);
-      const when = el('span', 'mwhen', isNaN(d) ? (a.time || '').slice(5, 16)
-        : (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-      li.append(pic, txt, when); ul.append(li);
-    });
+    const seen = getSeen();
+    const ab = el('div', 'panel alertscard' + (freshAlerts ? ' hasnew' : '')); const ah = el('div', 'panelhead');
+    const at = el('b', null, 'Alerts'); if (freshAlerts) at.append(el('span', 'newcount', freshAlerts + ' new'));
+    const links = el('span', 'alinks');
+    if (freshAlerts) { const mr = el('button', 'linkish', 'Mark as read'); mr.type = 'button'; mr.onclick = () => { setSeen(parseFloat(data.alerts[0].id)); render(lastData); }; links.append(mr); }
+    const al = el('a', null, 'All ' + data.alerts.length); al.href = '#alerts'; links.append(al);
+    ah.append(at, links); ab.append(ah);
+    const ul = el('ul', 'alist' + (freshAlerts ? ' dimold' : ''));
+    data.alerts.slice(0, Math.max(5, Math.min(freshAlerts, 8))).forEach(a => ul.append(alertRow(a, data, seen, false)));
     if (!data.alerts.length) ab.append(el('p', 'muted', 'No alerts.')); else ab.append(ul);
     am.append(ab);
+  }
+
+  /** One alert, the same on Home and on the Alerts page: picture, what happened and whose, the title, when; new ones tinted. */
+  function alertRow(a, data, seen, withDetails) {
+    const subj = a.subject.replace(/^\[Recorder\]\s*/, '');
+    const ch = data.channels.find(c => c.name === a.channel);
+    const dg = /^Weekly digest ready \((\d{4}-W\d\d)\)(?::\s*(.*))?$/.exec(subj);
+    const m = /^(.*?): (.+)$/.exec(subj);
+    let what = dg ? 'Weekly digest' : m ? m[1] : subj, detail = dg ? (dg[2] || 'Week ' + dg[1].slice(-2)) : m ? m[2] : '';
+    if (/ streamed$/.test(what)) what = 'Stream recorded';
+    const isNew = parseFloat(a.id) > seen;
+    const li = el('li', 'arow ' + a.level + (isNew ? ' new' : '')); li.title = subj;
+    const pic = ch ? avatar(ch, 30) : el('span', 'apic ' + a.level);
+    const txt = el('div', 'atxt');
+    const top = el('div', 'atop'); top.append(el('span', 'dot ' + a.level), el('b', null, what));
+    const sub = ch ? shortName(ch) : dg ? dg[1].replace('-W', ' week ') : '';
+    if (sub) top.append(el('span', 'muted', sub));
+    txt.append(top);
+    if (detail && dg && !withDetails) {   // Home: the digest's headline opens it
+      const b = el('button', 'adetail alink', detail + ' ›'); b.type = 'button'; b.title = 'Read the digest of ' + dg[1];
+      b.onclick = () => openDigest(dg[1]); txt.append(b);
+    } else if (detail) txt.append(el('div', 'adetail', detail));
+    if (withDetails) {
+      const d = el('details'); d.dataset.key = 'alert:' + a.id; d.append(el('summary', null, 'Details'), el('pre', null, a.body)); txt.append(d);
+    }
+    if (dg && withDetails) {
+      const rb = el('button', 'linkish', 'Read the digest'); rb.type = 'button';
+      rb.onclick = () => openDigest(dg[1]); txt.append(rb);
+    }
+    const t = (a.time || '').replace(' ', 'T'), d = new Date(t);
+    const when = el('span', 'awhen', isNaN(d) ? (a.time || '').slice(5, 16)
+      : (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    li.append(pic, txt, when);
+    return li;
+  }
+  async function openDigest(week) {
+    try { const j = await post('?aiextra=1', { op: 'digest_read', week }); openTextReader('Weekly digest · ' + week.replace('-W', ' week '), j.text); }
+    catch (e) { alert(e.message); }
+    try { localStorage.setItem('recdash-digest-read', week); } catch (e) {}
+    if (lastData) render(lastData);
+  }
+  function renderDigestHome(data) {
+    const box = $('#digestHome'); box.replaceChildren();
+    const ai = data.ai_summary || {}, d = ai.digest_latest;
+    if (!d || !d.title && !d.intro || data.now - d.made > 7 * 86400) return;
+    let read = ''; try { read = localStorage.getItem('recdash-digest-read') || ''; } catch (e) {}
+    const card = el('div', 'panel digestcard' + (read === d.week ? '' : ' unread'));
+    const main = el('div', 'dmain');
+    const n = d.streams, who = Object.keys(d.streamers || {});
+    main.append(el('div', 'muted small', (d.partial ? 'This week so far' : 'This week\u2019s digest') + ' · ' + d.week.replace('-W', ' week ') + (n ? ' · ' + n + ' stream' + (n === 1 ? '' : 's') : '') + (who.length ? ' from ' + who.length + ' streamer' + (who.length === 1 ? '' : 's') : '')));
+    if (d.title) main.append(el('b', 'dtitle', d.title));
+    if (d.intro) main.append(el('p', 'dintro', d.intro));
+    const row = el('div', 'drow');
+    const rb = el('button', 'act primary', 'Read the digest'); rb.type = 'button'; rb.onclick = () => openDigest(d.week);
+    const eb = el('a', 'act', 'Earlier weeks'); eb.href = '#settings/ai';
+    row.append(rb, eb); main.append(row);
+    card.append(main);
+    if (who.length) {
+      const side = el('div', 'dside'); side.append(el('div', 'muted small', 'In this digest'));
+      who.forEach(name => {
+        const ch = data.channels.find(c => c.name === name || shortName(c).toLowerCase() === String(name).toLowerCase());
+        const r = el('div', 'dwho'); if (ch) r.append(avatar(ch, 22));
+        const k = (d.streamers || {})[name];
+        r.append(el('span', null, (ch ? shortName(ch) : name) + (k ? ' · ' + k + ' stream' + (k === 1 ? '' : 's') : '')));
+        side.append(r);
+      });
+      card.append(side);
+    }
+    box.append(card);
   }
   function svgIcon(kind) {
     const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg');
