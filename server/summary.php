@@ -40,7 +40,9 @@ function summary_settings(string $base): array
         // More from the summary (ai.php): YouTube chapters and thumbnail, live check-ins, weekly digest.
         'chapters'  => array_key_exists('chapters', $s) ? (bool)$s['chapters'] : true,
         'thumbnail' => array_key_exists('thumbnail', $s) ? (bool)$s['thumbnail'] : true,
-        'checkins'  => array_key_exists('checkins', $s) ? (bool)$s['checkins'] : false,
+        // Live check-ins (2.3): 'always', 'watching' (only while the dashboard is open, the default) or 'off'. Before 2.3 on/off.
+        'checkins'  => is_bool($s['checkins'] ?? null) ? ($s['checkins'] ? 'watching' : 'off')
+            : (in_array($s['checkins'] ?? '', ['always', 'watching', 'off'], true) ? $s['checkins'] : 'watching'),
         'digest'    => array_key_exists('digest', $s) ? (bool)$s['digest'] : true,
     ];
 }

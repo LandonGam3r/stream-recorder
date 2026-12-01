@@ -1393,7 +1393,11 @@ if (isset($_GET['aisummary'])) {
     $sysLog = function (string $m) { @file_put_contents(REC_DIR . '/recordings/.system.log', '[' . date('Y-m-d H:i:s') . "] Dashboard: $m\n", FILE_APPEND | LOCK_EX); };
     if ($op === 'settings') {
         $cur = summary_settings(REC_DIR);
-        foreach (['auto', 'pictures', 'chapters', 'thumbnail', 'checkins', 'digest'] as $k) if (array_key_exists($k, $in)) $cur[$k] = (bool)$in[$k];
+        foreach (['auto', 'pictures', 'chapters', 'thumbnail', 'digest'] as $k) if (array_key_exists($k, $in)) $cur[$k] = (bool)$in[$k];
+        if (array_key_exists('checkins', $in)) {
+            if (!in_array($in['checkins'], ['always', 'watching', 'off'], true)) action_fail(400, 'Unknown check-in setting.');
+            $cur['checkins'] = $in['checkins'];
+        }
         if (isset($in['model'])) {
             if (!isset(SUMMARY_MODELS[(string)$in['model']])) action_fail(400, 'Unknown model.');
             $cur['model'] = (string)$in['model'];
@@ -1977,6 +1981,9 @@ if (isset($_GET['upload'])) {
 
 if (isset($_GET['api'])) {
     header('Content-Type: application/json; charset=utf-8');
+    // The dashboard is open (it asks every 10 s): live check-ins set to "only while the dashboard is open" may run.
+    $seen = REC_DIR . '/recordings/.dashboard_seen';
+    if (time() - (int)@filemtime($seen) > 60) @touch($seen);
     echo json_encode(collect(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
 }
@@ -2074,6 +2081,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
     header .chip { font-size: 11px; padding: 2px 8px; gap: 4px; }
     header .act { font-size: 11px; padding: 2px 7px; }
   }
+  #notices { display: grid; gap: 10px; } #notices:empty { display: none; }
   .notice { border-radius: 10px; padding: 12px 16px; font-size: 13px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .notice.bad { background: rgba(255,107,107,.1); border: 1px solid rgba(255,107,107,.4); color: var(--text); }
   .notice.info { background: rgba(143,124,255,.08); border: 1px solid rgba(143,124,255,.35); }
@@ -3383,12 +3391,14 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
     const r1 = el('div', 'airow'); r1.append(autoL, picL, model);
     const [chapL, chap] = sw('YouTube chapters', 'The YouTube upload waits for the summary (at most 2 hours), so the video gets chapters in its description');
     const [thL, th] = sw('Thumbnail on YouTube', 'Claude picks the most eye-catching picture and a few words; it is set on the YouTube video (needs a verified YouTube channel)');
-    const [ciL, ci] = sw('Live check-ins', 'While a stream is live: every 30 minutes a few sentences on what is happening, going by the chat (about $0.001-0.01 each), on the streamer\'s card');
+    const ci = el('select'); ci.title = 'While a stream is live: every 30 minutes a few sentences on what is happening, going by the chat (about $0.001-0.01 each), on Home and kept with the recording';
+    [['watching', 'only while the dashboard is open'], ['always', 'always'], ['off', 'off']].forEach(([v, t]) => ci.append(Object.assign(el('option', null, t), { value: v })));
+    const ciL = el('label', 'chk'); ciL.append('Live check-ins: ', ci); ciL.title = ci.title;
     const [dgL, dg] = sw('Weekly digest', 'Every Monday: the past week\'s streams in one overview, from their summaries (about a cent)');
     const r2 = el('div', 'airow'); r2.append(el('span', 'muted', 'Also:'), chapL, thL, ciL, dgL);
     chap.onchange = () => save({ chapters: chap.checked });
     th.onchange = () => save({ thumbnail: th.checked });
-    ci.onchange = () => save({ checkins: ci.checked });
+    ci.onchange = () => save({ checkins: ci.value });
     dg.onchange = () => save({ digest: dg.checked });
     const digests = el('div', 'airow digests');
     const save = async (body) => { try { await post('?aisummary=1', Object.assign({ op: 'settings' }, body)); } catch (e) { status.textContent = e.message; } await load(); };
@@ -3453,7 +3463,7 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
     u.kb.textContent = k.set ? 'Replace key' : 'Save key';
     u.auto.disabled = !(k.set || k.pending);
     u.r2.style.display = ai.extras ? '' : 'none';
-    u.chap.checked = !!ai.settings.chapters; u.th.checked = !!ai.settings.thumbnail; u.ci.checked = !!ai.settings.checkins; u.dg.checked = !!ai.settings.digest;
+    u.chap.checked = !!ai.settings.chapters; u.th.checked = !!ai.settings.thumbnail; if (document.activeElement !== u.ci) u.ci.value = ai.settings.checkins === true ? 'watching' : ai.settings.checkins === false ? 'off' : (ai.settings.checkins || 'watching'); u.dg.checked = !!ai.settings.digest;
     [u.chap, u.th, u.ci, u.dg].forEach(x => { x.disabled = !(k.set || k.pending); });
     const dkey = JSON.stringify([ai.digests, ai.digest_pending, ai.digest_last, k.set]);
     if (ai.extras && dkey !== u.digestKey) {

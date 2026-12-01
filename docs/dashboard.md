@@ -180,7 +180,7 @@ Everything that was written down about a recording, on one page that loads insta
 
 The **AI summaries** card holds the API key for Claude, the model, and whether every stream is summarised automatically and with pictures. It shows whether the key works and what the summaries have cost so far. Under *Also*:
 - **YouTube chapters** and **Thumbnail on YouTube**: from the summary, Claude picks chapters for the description and the best picture plus a few words for the thumbnail.
-- **Live check-ins** on the streamer's card while they're live.
+- **Live check-ins** on the streamer's card while they're live: *only while the dashboard is open* (default), *always* or *off*. "Open" means a dashboard page asked for news in the last 10 minutes.
 - **Weekly digest**: every Monday, last week's streams in one overview. *Write last week's now* and *This week so far* ask for one by hand; the line next to the buttons says when Claude is writing it and what came of it (for example *no recorded streams in that week*). The digests are the week buttons in the same place. From 2.3 the newest one is also on Home for a week: its headline, the first lines and which streamers it covers, with **Read the digest**.
 
 Under a summary, **Clips Claude picked** lists the best moments: *Cut clip* makes an MP4 of it on the server, *Make Short* a vertical version for YouTube Shorts (with the streamer's [face cam](#face-cam-for-shorts) on top, or the middle of the picture), and either can be uploaded to a YouTube account. Step-by-step setup, costs and the free alternative are in [docs/ai-summary.md](ai-summary.md).

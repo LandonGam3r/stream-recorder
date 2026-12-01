@@ -490,7 +490,7 @@ function ai_work_due(): bool
     if (!function_exists('summary_api_key') || !is_file(SECRET_DIR . '/anthropic.enc')) return false;
     if (ai_read(RECORDINGS_DIR . '/.ai_pending.json')) return true;
     $set = summary_settings(dirname(RECORDINGS_DIR));
-    if (!empty($set['checkins']) && ai_checkins_due()) return true;
+    if (ai_checkins_wanted($set) && ai_checkins_due()) return true;
     if ((!empty($set['digest']) || is_file(RECORDINGS_DIR . '/.digests/.again')) && ai_digest_due() !== null) return true;
     return false;
 }
@@ -511,7 +511,7 @@ function ai_worker(): void
         ask_answer_all($dir);
     }
     $set = summary_settings(dirname(RECORDINGS_DIR));
-    if (!empty($set['checkins']) && time() < $deadline) ai_checkins();
+    if (ai_checkins_wanted($set) && time() < $deadline) ai_checkins();
     if (time() < $deadline && ($week = ai_digest_due()) !== null) {
         $again = RECORDINGS_DIR . '/.digests/.again';
         $asked = is_file($again);
@@ -612,6 +612,16 @@ function ai_live_recordings(): array
         if (is_dir($d)) $out[] = [basename(dirname($sf)), $d, $st];
     }
     return $out;
+}
+
+/** Check-ins only cost something when someone reads them: 'watching' = the dashboard was open in the last 10 minutes. */
+function ai_checkins_wanted(array $set): bool
+{
+    $m = $set['checkins'] ?? 'watching';
+    if ($m === true || $m === 'always') return true;
+    if ($m !== 'watching') return false;
+    clearstatcache(true, RECORDINGS_DIR . '/.dashboard_seen');
+    return time() - (int)@filemtime(RECORDINGS_DIR . '/.dashboard_seen') < 600;
 }
 
 function ai_checkins_due(): bool

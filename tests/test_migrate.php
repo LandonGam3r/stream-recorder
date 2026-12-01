@@ -32,6 +32,20 @@ $b = RECORDINGS_DIR . '/.backup-0-' . DATA_VERSION;
 check(is_dir($b) && is_file($b . '/' . basename(CHANNELS_FILE)) && is_file("$b/README.txt"), 'a backup of the old data was made first');
 same(json_decode(file_get_contents($b . '/' . basename(CHANNELS_FILE)), true)['somestreamer']['enabled'], '1', 'the backup holds the data as it was');
 
+// Step 2: live check-ins on/off -> "only while the dashboard is open" / off.
+$sf = dirname(RECORDINGS_DIR) . '/summary_settings.json';
+$sfKeep = is_file($sf) ? file_get_contents($sf) : null;
+file_put_contents($sf, json_encode(['checkins' => true, 'model' => 'x']));
+file_put_contents(RECORDINGS_DIR . '/.data-version', '1');
+same(migrate_data(), 'migrated', 'format 1 data is migrated to the newest');
+same(json_decode(file_get_contents($sf), true), ['checkins' => 'watching', 'model' => 'x'], 'step 2: check-ins on becomes "only while the dashboard is open"');
+file_put_contents($sf, json_encode(['checkins' => false]));
+migration_steps()[2][1]();
+same(json_decode(file_get_contents($sf), true)['checkins'], 'off', 'step 2: check-ins off stays off');
+migration_steps()[2][1]();
+same(json_decode(file_get_contents($sf), true)['checkins'], 'off', 'step 2: running it again changes nothing');
+if ($sfKeep === null) @unlink($sf); else file_put_contents($sf, $sfKeep);
+
 // Every step can run twice (a run stopped halfway).
 $before = file_get_contents(CHANNELS_FILE);
 foreach (migration_steps() as [$what, $fn]) $fn();

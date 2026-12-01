@@ -108,25 +108,27 @@ The most important piece is the one you'll never see working. What the recorder 
 
 Static analysis, a program that reads all the code looking for mistakes, found nothing serious but a few untidy corners, and one fact about itself: it reported two variables as unused that the code clearly uses. Claude reproduced that in a ten-line file before believing either side. Writing the weekly check turned up something real too: the recorder assumed Twitch always gives full web addresses. It does today; now it doesn't have to.
 
-## Version 2.3: looking outward (1 December, in progress)
+## Version 2.3: looking outward (1–2 December)
 
 With the groundwork done, Landon looked at the app from the outside: how would someone find it, and how does it compare? Claude looked up the best-known similar projects. There's a well-loved archiver for Twitch only that needs four containers and a database, a Twitch recorder with chat and metadata, a YouTube-only one, desktop apps, and a paid cloud service that records eleven platforms. None of them runs on an ordinary web host, records chat on Twitch, Kick and YouTube alike, fills in ad breaks afterwards, or reads every stream back with AI. The search also turned up a commercial service with almost the same name. Landon decided to keep the name: Stream Recorder stays a free hobby project, and if the name ever becomes a problem, it can change.
 
 The first new features came from using the dashboard every day. Claude drew three ways to show what's running and what just happened in the header; Landon picked parts of each: the pill from the first, the progress line from the second, and for alerts the status pill that grows a second part. New alerts now stand out on Home and on the Alerts page in the same way, and the weekly digest got a place on Home instead of only a button in the settings.
 
+Landon also asked whether live check-ins, which ask Claude every half hour during a stream, had to run when nobody was looking. They didn't: they're now made only while the dashboard is open, unless you choose *always*. It was also the first time the 2.2 groundwork was used for real: the old on/off setting needed a new form, so 2.3 ships the second data migration, tested on copies of both 2.1's and 2.2's data. **2.3.0 was released on 2 December.**
+
 A bigger idea went on the list for later: if the platforms ever make direct recording impossible, record through a real browser on a rented server, the way Landon used to do by hand with a screen recorder.
 
-## In numbers (at 2.2.0)
+## In numbers (at 2.3.0)
 
 | | |
 |---|---|
-| From first question to 2.2.0 | about two weeks (first public release 22 November, 2.2.0 on 29 November) |
-| Releases | 24 (1.0.0 … 1.8.6, 2.0.0, 2.1.0, 2.2.0) |
-| Commits | about 70 |
-| Code | about 17,600 lines: PHP ~12,600, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
-| Documentation | about 33,000 words: 21 guides, 8 decision records, the changelog and this story |
-| Automated checks | 253 unit checks, 62 HTTP checks and 18 upgrade checks, on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
+| From first question to 2.3.0 | about two and a half weeks (first public release 22 November, 2.3.0 on 2 December) |
+| Releases | 25 (1.0.0 … 1.8.6, 2.0.0 … 2.3.0) |
+| Commits | about 80 |
+| Code | about 17,900 lines: PHP ~12,900, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
+| Documentation | about 34,000 words: 20 guides, 8 decision records, the changelog and this story |
+| Automated checks | 263 unit checks, 62 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
-| Conversation | one long working session of about 250 turns between Landon and Claude |
+| Conversation | one long working session of about 270 turns between Landon and Claude |
 
 This table is updated with every release.
