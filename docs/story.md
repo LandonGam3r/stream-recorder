@@ -108,6 +108,14 @@ The most important piece is the one you'll never see working. What the recorder 
 
 Static analysis, a program that reads all the code looking for mistakes, found nothing serious but a few untidy corners, and one fact about itself: it reported two variables as unused that the code clearly uses. Claude reproduced that in a ten-line file before believing either side. Writing the weekly check turned up something real too: the recorder assumed Twitch always gives full web addresses. It does today; now it doesn't have to.
 
+## Version 2.3: looking outward (1 December, in progress)
+
+With the groundwork done, Landon looked at the app from the outside: how would someone find it, and how does it compare? Claude looked up the best-known similar projects. There's a well-loved archiver for Twitch only that needs four containers and a database, a Twitch recorder with chat and metadata, a YouTube-only one, desktop apps, and a paid cloud service that records eleven platforms. None of them runs on an ordinary web host, records chat on Twitch, Kick and YouTube alike, fills in ad breaks afterwards, or reads every stream back with AI. The search also turned up a commercial service with almost the same name. Landon decided to keep the name: Stream Recorder stays a free hobby project, and if the name ever becomes a problem, it can change.
+
+The first new features came from using the dashboard every day. Claude drew three ways to show what's running and what just happened in the header; Landon picked parts of each: the pill from the first, the progress line from the second, and for alerts the status pill that grows a second part. New alerts now stand out on Home and on the Alerts page in the same way, and the weekly digest got a place on Home instead of only a button in the settings.
+
+A bigger idea went on the list for later: if the platforms ever make direct recording impossible, record through a real browser on a rented server, the way Landon used to do by hand with a screen recorder.
+
 ## In numbers (at 2.2.0)
 
 | | |
