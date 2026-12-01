@@ -2,6 +2,24 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-02
+
+The dashboard tells you more at a glance: what's running, what just happened, and this week's digest. Updating from 2.2: upload both folders; nothing new to add. The first cron run updates the stored data to format 2 (live check-ins setting), with a backup in `recordings/.backup-1-2/`.
+
+### Added
+- **What's running, in the header:** on every page but Home, a pill in the middle shows the conversion or YouTube upload that's running now (how far, time left, how many more), with a progress line along the bottom of the header ([dashboard.md](docs/dashboard.md#pages)).
+- **New alerts, in the header:** on every page, a yellow part joins the status pill, says *New alert*, then widens and scrolls the alert's text once.
+- **Weekly digest on Home:** for a week after it's written, the newest digest's headline, first lines and streamers, with *Read the digest*.
+
+### Changed
+- **Live check-ins** have three choices: *only while the dashboard is open* (the new default: Claude is only asked while someone can read them), *always*, or *off*. After the update, check-ins that were on become *only while the dashboard is open*; off stays off ([ai-summary.md](docs/ai-summary.md)).
+- **Alerts stand out:** on Home and on the Alerts page (now in the same style), new alerts are tinted and bold with a count and a purple edge; the rest is dimmed until *Mark as read*.
+- The weekly digest's alert names the week and the headline ("Weekly digest ready (2026-W48): Reactor floods, a new base and a record raid") and opens the digest.
+
+### Fixed
+- Notices at the top of the page (versions differ, setup) had no space between them.
+- The Guides showed the previous version's screenshots after an update (the browser kept them for a day); picture addresses now carry the version.
+
 ## [2.2.0] - 2026-11-29
 
 Built to last: updates that look after your data, and checks that notice when something changes. **Needs PHP 8.3 or newer** (it was 8.0): look at Settings → Setup check → *Cron PHP* before updating. Updating from 2.1: upload both folders; `server/migrate.php` is new.

@@ -15,7 +15,7 @@ Since 2.1 the dashboard has pages, in the menu at the top:
 
 | Page | What's on it |
 |---|---|
-| **Home** | A greeting with what's going on, the tiles, big buttons (*Streamers & recordings*, *Add a streamer*, *Search everything*), who is live now (only while someone is), the newest alerts next to the Disk IO graph. |
+| **Home** | A greeting with what's going on, the tiles, big buttons (*Streamers & recordings*, *Add a streamer*, *Search everything*), who is live now (only while someone is), the [weekly digest](#ai-summaries) for a week after it's written, the newest alerts next to the Disk IO graph. |
 | **Streamers** | A card per streamer with their picture, platform, number of recordings and status. Filter by *Live*, *On*, *Off* or platform; add a streamer at the top. Click a card to open the streamer's page. |
 | **Streamer page** | The streamer's banner and picture, the on/off switch, and three tabs: **Recordings** (with a preview picture of each), **Settings** (YouTube account, Twitch login, PC scan, storage, face cam for Shorts, remove) and **Log**. Less common actions of a recording are under its **⋯** button. |
 | **Search** | [Search all recordings](#search). |
@@ -26,6 +26,8 @@ Each page has its own address (`#streamers`, `#s/name/settings`, `#status` …),
 
 **Header:** the name, the overall status, and the menu with **Guides** and **Log out**.
 - **Status:** *All Systems Operational* in green when everything works. It turns yellow when a part has trouble (for example *Kick Degraded*) and red when something needs attention (for example *Recorder Not Running* when the cron job stopped for 3 minutes, or a Twitch login that stopped working). Click it for the [status page](#status); hover for which parts.
+- **What's running** (from 2.3, not on Home, which shows it itself): a purple pill in the middle with the conversion or YouTube upload that's running now, how far it is and the time left; *+2 more* counts the rest (hover for the list). A thin line along the bottom of the header grows with it. Click the pill to open that streamer.
+- **New alert** (from 2.3, on every page): when an alert comes in, a yellow part joins the status pill. It says *New alert* (or *3 new alerts*), then widens and scrolls the alert's text once, and folds away. Click it for the alerts. Each alert is announced once per browser; alerts that were already there when you first open the dashboard aren't.
 - **Guides** opens these guides inside the dashboard: pick one at the top; links between them work. They're fetched from GitHub for your version and kept on the server for a day (no internet from the server: read them on GitHub).
 - **Log out** asks first, so a stray click doesn't end your login.
 
@@ -69,7 +71,7 @@ Everything worth knowing, newest first, with the full text under *Details*:
 - low disk space;
 - a streamer name that doesn't exist.
 
-There is no email: the dashboard is the place to look. "Mark all as read" is remembered per browser.
+There is no email: the dashboard is the place to look. New alerts stand out on Home and on this page: the card gets a purple edge and a count, new rows are tinted and bold, and the rest is dimmed until you press **Mark as read** (remembered per browser). The weekly digest's alert names the week and its headline, and **Read the digest** opens it.
 
 ## Search
 
@@ -178,8 +180,8 @@ Everything that was written down about a recording, on one page that loads insta
 
 The **AI summaries** card holds the API key for Claude, the model, and whether every stream is summarised automatically and with pictures. It shows whether the key works and what the summaries have cost so far. Under *Also*:
 - **YouTube chapters** and **Thumbnail on YouTube**: from the summary, Claude picks chapters for the description and the best picture plus a few words for the thumbnail.
-- **Live check-ins** on the streamer's card while they're live.
-- **Weekly digest**: every Monday, last week's streams in one overview. *Write last week's now* and *This week so far* ask for one by hand; the line next to the buttons says when Claude is writing it and what came of it (for example *no recorded streams in that week*). The digests are the week buttons in the same place.
+- **Live check-ins** on the streamer's card while they're live: *only while the dashboard is open* (default), *always* or *off*. "Open" means a dashboard page asked for news in the last 10 minutes.
+- **Weekly digest**: every Monday, last week's streams in one overview. *Write last week's now* and *This week so far* ask for one by hand; the line next to the buttons says when Claude is writing it and what came of it (for example *no recorded streams in that week*). The digests are the week buttons in the same place. From 2.3 the newest one is also on Home for a week: its headline, the first lines and which streamers it covers, with **Read the digest**.
 
 Under a summary, **Clips Claude picked** lists the best moments: *Cut clip* makes an MP4 of it on the server, *Make Short* a vertical version for YouTube Shorts (with the streamer's [face cam](#face-cam-for-shorts) on top, or the middle of the picture), and either can be uploaded to a YouTube account. Step-by-step setup, costs and the free alternative are in [docs/ai-summary.md](ai-summary.md).
 

@@ -11,9 +11,11 @@
   <img src="https://img.shields.io/badge/PHP-8.3%2B-777bb4" alt="PHP 8.3+">
 </p>
 
-<p align="center"><b>Automatically record Twitch, Kick and YouTube Live streams — video and chat — on a cheap shared web host or your own computer, and manage everything from one web dashboard.</b></p>
+<p align="center"><b>Your streams, saved, searchable, summarised.</b></p>
 
-Plain PHP, no database, no framework, no build step. Upload two folders and add one cron line, run one script locally, or start it in Docker.
+Stream Recorder watches the Twitch, Kick and YouTube channels you follow and records every stream the moment it starts: video, chat and viewer counts, all in step. Twitch ad breaks are filled in afterwards. Then it reads along: a summary, chapters and the best clips of every stream, a weekly digest, and a search box that finds any word said or typed. It runs on an ordinary web host, not a server farm or a subscription. Your recordings stay yours.
+
+Plain PHP, no database, no framework, no build step. Upload two folders and add one cron line, run one script locally, or start it in Docker: [install in about 10 minutes](docs/install-webserver.md).
 
 ![Dashboard](docs/images/dashboard.png)
 

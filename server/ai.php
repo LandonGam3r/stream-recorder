@@ -490,7 +490,7 @@ function ai_work_due(): bool
     if (!function_exists('summary_api_key') || !is_file(SECRET_DIR . '/anthropic.enc')) return false;
     if (ai_read(RECORDINGS_DIR . '/.ai_pending.json')) return true;
     $set = summary_settings(dirname(RECORDINGS_DIR));
-    if (!empty($set['checkins']) && ai_checkins_due()) return true;
+    if (ai_checkins_wanted($set) && ai_checkins_due()) return true;
     if ((!empty($set['digest']) || is_file(RECORDINGS_DIR . '/.digests/.again')) && ai_digest_due() !== null) return true;
     return false;
 }
@@ -511,7 +511,7 @@ function ai_worker(): void
         ask_answer_all($dir);
     }
     $set = summary_settings(dirname(RECORDINGS_DIR));
-    if (!empty($set['checkins']) && time() < $deadline) ai_checkins();
+    if (ai_checkins_wanted($set) && time() < $deadline) ai_checkins();
     if (time() < $deadline && ($week = ai_digest_due()) !== null) {
         $again = RECORDINGS_DIR . '/.digests/.again';
         $asked = is_file($again);
@@ -614,6 +614,16 @@ function ai_live_recordings(): array
     return $out;
 }
 
+/** Check-ins only cost something when someone reads them: 'watching' = the dashboard was open in the last 10 minutes. */
+function ai_checkins_wanted(array $set): bool
+{
+    $m = $set['checkins'] ?? 'watching';
+    if ($m === true || $m === 'always') return true;
+    if ($m !== 'watching') return false;
+    clearstatcache(true, RECORDINGS_DIR . '/.dashboard_seen');
+    return time() - (int)@filemtime(RECORDINGS_DIR . '/.dashboard_seen') < 600;
+}
+
 function ai_checkins_due(): bool
 {
     foreach (ai_live_recordings() as [, $d, $st]) {
@@ -682,6 +692,14 @@ function ai_digest_due(): ?string
     return $week;
 }
 
+/** The digest's headline: its first Markdown heading, without the # and any "Week 48:" in front. */
+function ai_digest_headline(string $md): string
+{
+    if (!preg_match('/^#{1,3}\s+(.+)$/m', $md, $m)) return '';
+    $h = trim(preg_replace('/^(weekly digest|week \d+|\d{4}-W\d\d)\s*[:·-]\s*/i', '', trim($m[1], " *")));
+    return clean_text(mb_substr(mb_strtoupper(mb_substr($h, 0, 1)) . mb_substr($h, 1), 0, 120));
+}
+
 /** Writes the digest of one ISO week from the summaries of that week's streams. */
 function ai_digest(string $week, bool $again = false): ?string
 {
@@ -694,6 +712,7 @@ function ai_digest(string $week, bool $again = false): ?string
     $state = function (string $st, string $note) use ($dir, $week) { file_put_contents("$dir/.last.json", json_encode(['week' => $week, 'state' => $st, 'note' => $note, 'at' => time()])); };
     $state('writing', 'Claude is writing it');
     $parts = [];
+    $who = [];   // streamer => streams that week
     foreach (glob(RECORDINGS_DIR . '/*/*/meta.json') ?: [] as $mf) {
         $meta = json_decode((string)@file_get_contents($mf), true) ?: [];
         $t = strtotime((string)($meta['stream_started'] ?? ''));
@@ -706,6 +725,7 @@ function ai_digest(string $week, bool $again = false): ?string
             . (!empty($meta['youtube']['url']) ? ' · on YouTube' : '') . "\n"
             . ($sum !== '' ? mb_substr($sum, 0, 6000) : '(no summary: only the title is known)');
         $parts[$t . basename($d)] = $p;
+        $who[basename(dirname($d))] = ($who[basename(dirname($d))] ?? 0) + 1;   // by streamer folder, as the dashboard knows them
     }
     if (!$parts) {
         if ($to->getTimestamp() <= time()) file_put_contents("$dir/$week.none", '');
@@ -723,8 +743,14 @@ function ai_digest(string $week, bool $again = false): ?string
     file_put_contents("$dir/$week.md", $text . "\n\n*" . count($parts) . ' stream(s) · ' . SUMMARY_MODELS[$model]['name'] . sprintf(' · about $%.4f', $cost) . "*\n");
     $partial = $to->getTimestamp() > time();
     if ($partial) touch("$dir/$week.partial"); else @unlink("$dir/$week.partial");
+    file_put_contents("$dir/$week.json", json_encode(['streams' => count($parts), 'streamers' => $who]));   // for the dashboard's Home card
     logmsg(sprintf('Weekly digest %s written (%d streams, about $%.4f)', $week, count($parts), $cost));
     $state('written', count($parts) . ' stream(s)' . ($partial ? ', the week so far (written again when the week is over)' : ''));
-    if (!$again) record_notification("Weekly digest ready ($week)", "This week's digest of " . count($parts) . " stream(s) is ready - read it in the AI card on the dashboard.", 'info');
+    if (!$again) {
+        $head = ai_digest_headline($text);
+        $wk = (int)substr($week, -2);
+        record_notification("Weekly digest ready ($week)" . ($head !== '' ? ": $head" : ''),
+            "Week $wk's digest is ready: " . count($parts) . ' stream(s) from ' . count($who) . ' streamer(s)' . ($head !== '' ? " - $head" : '') . ".\nOpen it from Home or from this alert on the Alerts page.\n", 'info');
+    }
     return null;
 }

@@ -27,11 +27,17 @@ foreach (glob(__DIR__ . '/fixtures/upgrade/*', GLOB_ONLYDIR) ?: [] as $fixture) 
     $key = 'UpgradeTestKey0123456789ab';
     file_put_contents("$rec/secret/dashboard_key.txt", $key);
     $channelsBefore = json_decode(file_get_contents("$rec/channels.json"), true);
+    $fromFormat = (int)trim((string)@file_get_contents("$rec/recordings/.data-version"));
+    $aiBefore = json_decode((string)@file_get_contents("$rec/summary_settings.json"), true);
 
     // The stored data is brought up to date (as the manager does on its next run).
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$rec/record.php") . ' --migrate 2>&1', $out, $rc);
     $check($rc === 0 && strpos(implode(' ', $out), 'updated to format') !== false, "$from: the old config.php loads and the data is migrated (" . implode(' ', $out) . ')');
-    $check(is_file("$rec/recordings/.data-version") && glob("$rec/recordings/.backup-0-*", GLOB_ONLYDIR), "$from: data version written, backup made");
+    $check(is_file("$rec/recordings/.data-version") && glob("$rec/recordings/.backup-$fromFormat-*", GLOB_ONLYDIR), "$from: data version written, backup made (from format $fromFormat)");
+    if (is_array($aiBefore) && is_bool($aiBefore['checkins'] ?? null)) {
+        $ai = json_decode((string)file_get_contents("$rec/summary_settings.json"), true);
+        $check(($ai['checkins'] ?? null) === ($aiBefore['checkins'] ? 'watching' : 'off') && ($ai['model'] ?? '') === $aiBefore['model'], "$from: live check-ins on/off became the new setting, the rest kept");
+    }
     $out = [];
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$rec/record.php") . ' --migrate 2>&1', $out, $rc);
     $check($rc === 0 && strpos(implode(' ', $out), 'already up to date') !== false, "$from: a second run has nothing to do");

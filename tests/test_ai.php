@@ -85,5 +85,21 @@ check(is_file("$dg/2001-W02.none"), 'digest: an empty past week is not tried aga
 $thisWeek = date('o-\WW');
 ai_digest($thisWeek, true);
 check(!is_file("$dg/$thisWeek.none"), 'digest: an empty week in progress can still be written later');
-foreach (glob("$dg/{*,.last.json}", GLOB_BRACE) ?: [] as $f) @unlink($f);
+foreach (glob("$dg/{*,.last.json,.again}", GLOB_BRACE) ?: [] as $f) @unlink($f);
 @rmdir($dg);
+
+// Digest headline (alert text and the Home card)
+same(ai_digest_headline("# Week 48: reactor floods and a raid\n\nText"), 'Reactor floods and a raid', 'digest headline: "Week 48:" left out, capital kept');
+same(ai_digest_headline("## 2026-W48 - A calm week\n"), 'A calm week', 'digest headline: week code left out');
+same(ai_digest_headline("No heading here"), '', 'digest headline: none');
+
+// Live check-ins: only while the dashboard is open (the default), always, or off.
+$seenF = RECORDINGS_DIR . '/.dashboard_seen';
+$seenKeep = is_file($seenF) ? filemtime($seenF) : null;
+@unlink($seenF);
+same([ai_checkins_wanted(['checkins' => 'always']), ai_checkins_wanted(['checkins' => 'off']), ai_checkins_wanted(['checkins' => 'watching'])], [true, false, false], 'check-ins: always / off / watching with no dashboard open');
+touch($seenF);
+same(ai_checkins_wanted(['checkins' => 'watching']), true, 'check-ins: the dashboard was open a moment ago');
+touch($seenF, time() - 900);
+same(ai_checkins_wanted([]), false, 'check-ins: default "watching", dashboard closed 15 min ago');
+if ($seenKeep === null) @unlink($seenF); else touch($seenF, $seenKeep);

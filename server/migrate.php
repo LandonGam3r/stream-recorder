@@ -13,7 +13,7 @@
  *  - it has a test in tests/test_migrate.php.
  */
 
-const DATA_VERSION = 1;   // the newest format this code writes
+const DATA_VERSION = 2;   // the newest format this code writes
 
 /** [version => [description, function]] - in order. */
 function migration_steps(): array
@@ -36,6 +36,14 @@ function migration_steps(): array
                 foreach ($c as $id => $e) if ((int)($e['v'] ?? 0) < 4) unset($c[$id]);
                 file_put_contents($cache, json_encode($c));
             }
+        }],
+        2 => ['Live check-ins (2.3): on/off becomes "only while the dashboard is open" / off', function (): void {
+            $f = dirname(RECORDINGS_DIR) . '/summary_settings.json';
+            if (!is_file($f)) return;
+            $s = json_decode((string)file_get_contents($f), true);
+            if (!is_array($s) || !is_bool($s['checkins'] ?? null)) return;   // not set, or already new
+            $s['checkins'] = $s['checkins'] ? 'watching' : 'off';
+            file_put_contents($f, json_encode($s, JSON_PRETTY_PRINT));
         }],
     ];
 }
