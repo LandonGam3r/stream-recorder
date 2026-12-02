@@ -114,20 +114,20 @@ With the groundwork done, Landon looked at the app from the outside: how would s
 
 The first new features came from using the dashboard every day. Claude drew three ways to show what's running and what just happened in the header; Landon picked parts of each: the pill from the first, the progress line from the second, and for alerts the status pill that grows a second part. New alerts now stand out on Home and on the Alerts page in the same way, and the weekly digest got a place on Home instead of only a button in the settings.
 
-Landon also asked whether live check-ins, which ask Claude every half hour during a stream, had to run when nobody was looking. They didn't: they're now made only while the dashboard is open, unless you choose *always*. It was also the first time the 2.2 groundwork was used for real: the old on/off setting needed a new form, so 2.3 ships the second data migration, tested on copies of both 2.1's and 2.2's data. **2.3.0 was released on 2 December.**
+Landon also asked whether live check-ins, which ask Claude every half hour during a stream, had to run when nobody was looking. They didn't: they're now made only while the dashboard is open, unless you choose *always*. It was also the first time the 2.2 groundwork was used for real: the old on/off setting needed a new form, so 2.3 ships the second data migration, tested on copies of both 2.1's and 2.2's data. **2.3.0 was released on 2 December.** Within the hour Landon noticed the header no longer stayed at the top when scrolling: one line added for the new progress bar had quietly replaced the header's own positioning. 2.3.1 fixed it the same night, with a check that would have caught it.
 
 A bigger idea went on the list for later: if the platforms ever make direct recording impossible, record through a real browser on a rented server, the way Landon used to do by hand with a screen recorder.
 
-## In numbers (at 2.3.0)
+## In numbers (at 2.3.1)
 
 | | |
 |---|---|
-| From first question to 2.3.0 | about two and a half weeks (first public release 22 November, 2.3.0 on 2 December) |
-| Releases | 25 (1.0.0 … 1.8.6, 2.0.0 … 2.3.0) |
+| From first question to 2.3.1 | about two and a half weeks (first public release 22 November, 2.3.1 on 2 December) |
+| Releases | 26 (1.0.0 … 1.8.6, 2.0.0 … 2.3.1) |
 | Commits | about 80 |
 | Code | about 17,900 lines: PHP ~12,900, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
 | Documentation | about 34,000 words: 20 guides, 8 decision records, the changelog and this story |
-| Automated checks | 263 unit checks, 62 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
+| Automated checks | 263 unit checks, 63 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
 | Conversation | one long working session of about 270 turns between Landon and Claude |
 

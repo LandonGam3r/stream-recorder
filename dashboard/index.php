@@ -26,7 +26,7 @@ foreach ([
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
-const DASHBOARD_VERSION = '2.3.0';
+const DASHBOARD_VERSION = '2.3.1';
 
 /** Before the first cron run: the cron line to add and what the web server already has. No secrets in it. */
 function first_setup_page(): void
@@ -2506,7 +2506,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
 .syspill:hover { filter: brightness(1.15); }
 /* Header, 2.3: the job that is running now (not on Home, which shows it itself) with a progress line along the header's bottom edge,
    and a new alert, once, as a second part of the status pill (on every page). */
-header { position: relative; }
+/* (the header is position: sticky, which also anchors the progress line below) */
 .hleft { flex: 0 1 auto; }
 .hmid { flex: 1 1 auto; display: flex; justify-content: center; min-width: 0; }
 .jobpill { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 13px; border-radius: 99px; font-size: 12.5px; color: #cfc6ff; text-decoration: none;
