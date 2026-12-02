@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.3.0'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.3.1'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';

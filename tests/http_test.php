@@ -59,6 +59,9 @@ try {
     $cookie = 'recdash2=' . ($m[1] ?? '');
     [$c, , $page] = req($port, 'GET', '/', [], null, $cookie);
     $check($c === 200 && preg_match('/name="dash-token" content="([a-f0-9]{64})"/', $page, $t) === 1, 'dashboard with its action token');
+    // The header stays at the top while scrolling (2.3.0 lost that to a later "header { position: … }" rule).
+    preg_match_all('/(?:^|[\s}])header\s*\{[^}]*position:\s*([a-z]+)/', $page, $hp);
+    $check(($hp[1] ?? []) !== [] && end($hp[1]) === 'sticky', 'the header stays sticky (last position rule for it: ' . (end($hp[1]) ?: 'none') . ')');
     $tok = $t[1] ?? '';
     $check(strpos($page, $key) === false, 'the key itself is never in the page');
 

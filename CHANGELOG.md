@@ -2,6 +2,11 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.3.1] - 2026-12-02
+
+### Fixed
+- The header scrolled away with the page instead of staying at the top (since 2.3.0). Updating: upload `dashboard/index.php` (and, to keep the versions equal, `server/record.php`).
+
 ## [2.3.0] - 2026-12-02
 
 The dashboard tells you more at a glance: what's running, what just happened, and this week's digest. Updating from 2.2: upload both folders; nothing new to add. The first cron run updates the stored data to format 2 (live check-ins setting), with a backup in `recordings/.backup-1-2/`.
