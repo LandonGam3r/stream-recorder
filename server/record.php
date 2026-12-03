@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.3.1'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.3.2'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -2160,7 +2160,11 @@ function process_conversions(): void
         $tries = (int)($j['tries'] ?? 0);
 
         if (!empty($j['started'])) {
-            if (conversion_running($dir, $j)) { conversion_log_trim($dir); break; } // still busy: check again next run
+            if (conversion_running($dir, $j)) {   // still busy: check again next run
+                conversion_log_trim($dir);
+                conversion_runaway_check($dir, (float)$j['seconds']);
+                break;
+            }
 
             $result = finish_conversion($dir, $tries, (float)$j['seconds'], (int)$j['started']);
             if ($result === 'killed') {
@@ -2275,6 +2279,24 @@ function parse_progress(string $f): array
     return ['time' => $time, 'seconds' => $secs, 'mtime' => (int)@filemtime($f)];
 }
 
+/**
+ * ffmpeg's position far past the recording's length means the video's timestamps jump: it would crawl on for hours
+ * (it paces itself by those timestamps) until the host stops it. Stop it now, with the reason in the log.
+ */
+function conversion_runaway_check(string $dir, float $expected): bool
+{
+    if ($expected <= 0) return false;
+    $p = parse_progress("$dir/.convert_progress.txt");
+    if ($p['seconds'] <= $expected + max(600, 0.1 * $expected)) return false;
+    logmsg(sprintf("MP4 conversion of %s: ffmpeg is at %s of a %s recording - the video's timestamps jump. Stopping it instead of letting it run for hours.",
+        basename($dir), $p['time'], gmdate('H:i:s', (int)$expected)));
+    @file_put_contents("$dir/.convert_runaway", $p['time']);
+    $pid = (int)@file_get_contents("$dir/.convert_pid");
+    if ($pid > 0 && function_exists('posix_kill')) { @posix_kill(-$pid, 15); @posix_kill($pid, 15); }   // its own process group (setsid)
+    elseif ($pid > 0 && exec_available()) @exec('kill -TERM -' . $pid . ' ' . $pid . ' 2>/dev/null');
+    return true;
+}
+
 /** True while the background ffmpeg for this folder is still working. */
 function conversion_running(string $dir, array $job): bool
 {
@@ -2294,6 +2316,37 @@ function conversion_running(string $dir, array $job): bool
     return time() - $pm < 180;
 }
 
+/**
+ * The concat list for ffmpeg. ffmpeg places each part after the previous one using that part's length as it measures
+ * it, and for parts in the MP4 piece format (Twitch serves those for some channels since late 2026) newer ffmpeg
+ * versions measure the END time on the stream's clock instead of the length: the next part then lands hours too late
+ * and the conversion crawls on for hours. So for those parts the list states the length the recorder noted itself
+ * (meta.json timeline: where each part starts in the video).
+ */
+function concat_list(string $dir, array $sources): string
+{
+    $meta = json_decode((string)@file_get_contents("$dir/meta.json"), true) ?: [];
+    $tl = array_values(array_map(function ($e) { return (float)($e[0] ?? 0); }, (array)($meta['timeline'] ?? [])));
+    $total = (float)($meta['recorded_seconds'] ?? 0);
+    $known = count($tl) === count($sources) && $total > 0;   // one timeline entry per part, or the lengths can't be trusted
+    $out = '';
+    foreach (array_values($sources) as $i => $f) {
+        $out .= "file '" . str_replace("'", "'\\''", $f) . "'\n";
+        if ($known && $i < count($sources) - 1 && part_is_fmp4($f)) {
+            $len = $tl[$i + 1] - $tl[$i];
+            if ($len > 0) $out .= 'duration ' . number_format($len, 3, '.', '') . "\n";
+        }
+    }
+    return $out;
+}
+
+/** A part in the MP4 piece format (starts with an ftyp or styp box) instead of MPEG-TS. */
+function part_is_fmp4(string $f): bool
+{
+    $h = (string)@file_get_contents($f, false, null, 0, 12);
+    return strlen($h) >= 8 && in_array(substr($h, 4, 4), ['ftyp', 'styp', 'moof'], true);
+}
+
 /** Starts ffmpeg in the background, detached from this PHP run. */
 function start_conversion(string $dir, int $attempt): bool
 {
@@ -2308,10 +2361,8 @@ function start_conversion(string $dir, int $attempt): bool
     $prog = "$dir/.convert_progress.txt";
     $list = "$dir/.concat.txt";
     // All parts joined end to end by ffmpeg's concat demuxer: each part keeps its own clean timeline.
-    file_put_contents($list, implode("\n", array_map(function ($f) {
-        return "file '" . str_replace("'", "'\\''", $f) . "'";
-    }, $sources)) . "\n");
-    foreach ([$part, $prog, "$dir/.convert_exit", "$dir/.convert_pid", "$dir/conversion.log"] as $f) @unlink($f);
+    file_put_contents($list, concat_list($dir, $sources));
+    foreach ([$part, $prog, "$dir/.convert_exit", "$dir/.convert_pid", "$dir/conversion.log", "$dir/.convert_runaway"] as $f) @unlink($f);
 
     $speed = CONVERT_SPEED > 0 && ffmpeg_has_readrate($ff) ? (float)CONVERT_SPEED : 0;
     if (CONVERT_SPEED > 0 && !$speed) logmsg('This ffmpeg version has no speed limit option (-readrate) - converting at full speed');
@@ -2436,8 +2487,9 @@ function finish_conversion(string $dir, int $attempt, float $expected, int $star
 
     @unlink($part);
     if ($rc === null || $rc === 137 || $rc === 143) {
-        logmsg(sprintf('MP4 conversion attempt %d of %d was stopped after ~%d min, at %s of the video (stopped by the host, or STOP-CONVERSIONS.txt)',
-            $attempt, CONVERT_ATTEMPTS, $mins, $p['time'] ?: 'an unknown point'));
+        logmsg(sprintf('MP4 conversion attempt %d of %d was stopped after ~%d min, at %s of the video (%s)',
+            $attempt, CONVERT_ATTEMPTS, $mins, $p['time'] ?: 'an unknown point',
+            is_file("$dir/.convert_runaway") ? "stopped by the recorder: the video's timestamps jump" : 'stopped by the host, or STOP-CONVERSIONS.txt'));
         return 'killed';
     }
     logmsg(sprintf('MP4 conversion FAILED (exit %d, attempt %d of %d): %s | %s', $rc, $attempt, CONVERT_ATTEMPTS,

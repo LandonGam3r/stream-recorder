@@ -116,18 +116,20 @@ The first new features came from using the dashboard every day. Claude drew thre
 
 Landon also asked whether live check-ins, which ask Claude every half hour during a stream, had to run when nobody was looking. They didn't: they're now made only while the dashboard is open, unless you choose *always*. It was also the first time the 2.2 groundwork was used for real: the old on/off setting needed a new form, so 2.3 ships the second data migration, tested on copies of both 2.1's and 2.2's data. **2.3.0 was released on 2 December.** Within the hour Landon noticed the header no longer stayed at the top when scrolling: one line added for the new progress bar had quietly replaced the header's own positioning. 2.3.1 fixed it the same night, with a check that would have caught it.
 
+The next morning a real problem came in: a 2½-hour Twitch recording that wouldn't convert. Three attempts of three to six hours each, all stopped by the host, and a log of twenty thousand identical lines. The numbers in the log gave it away: the video's clock jumped forward by 4 hours 30 minutes, exactly how long the stream had been live when the recording started. Three commands Landon ran on the server showed why. Twitch had started sending this channel in a newer format, and the newer ffmpeg on the server measured each part's length as its end time on the stream's clock. Claude reproduced it with a 40-second test video that came out 17 minutes long, and 2.3.2 had the recorder tell ffmpeg each part's length itself.
+
 A bigger idea went on the list for later: if the platforms ever make direct recording impossible, record through a real browser on a rented server, the way Landon used to do by hand with a screen recorder.
 
-## In numbers (at 2.3.1)
+## In numbers (at 2.3.2)
 
 | | |
 |---|---|
-| From first question to 2.3.1 | about two and a half weeks (first public release 22 November, 2.3.1 on 2 December) |
-| Releases | 26 (1.0.0 … 1.8.6, 2.0.0 … 2.3.1) |
+| From first question to 2.3.2 | about two and a half weeks (first public release 22 November, 2.3.2 on 3 December) |
+| Releases | 27 (1.0.0 … 1.8.6, 2.0.0 … 2.3.2) |
 | Commits | about 80 |
 | Code | about 17,900 lines: PHP ~12,900, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
 | Documentation | about 34,000 words: 20 guides, 8 decision records, the changelog and this story |
-| Automated checks | 263 unit checks, 63 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
+| Automated checks | 269 unit checks, 63 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
 | Conversation | one long working session of about 270 turns between Landon and Claude |
 
