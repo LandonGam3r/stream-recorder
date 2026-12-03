@@ -2,6 +2,13 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.3.2] - 2026-12-03
+
+### Fixed
+- **Twitch recordings in the new MP4 piece format didn't convert.** Twitch now serves some channels as MP4 pieces instead of MPEG-TS. Newer ffmpeg versions measure such a part's length as its end time on the stream's clock, so every next part was placed hours too late: the conversion crawled on for hours, filled its log with "pts has no value", and was stopped by the host three times. The recorder now tells ffmpeg each part's real length.
+- **A conversion whose position runs far past the recording's length is stopped** within a minute, with the reason in the log, instead of running for hours.
+- Updating: upload `server/record.php` and `dashboard/index.php`. For a recording whose conversion gave up, put an empty `convert-again.txt` in its folder; the next cron run converts it again.
+
 ## [2.3.1] - 2026-12-02
 
 ### Fixed

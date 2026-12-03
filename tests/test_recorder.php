@@ -66,6 +66,47 @@ if ($ff !== '' && exec_available()) {
     check(av_mux($ff, $d, 'not a video', null) === null && ($GLOBALS['avError'] ?? '') !== '', 'a broken piece is reported, not written');
 }
 
+// Twitch parts in the MP4 piece format (2.3.2): the concat list states each part's length, because newer ffmpeg
+// measures such a part as its END time on the stream's clock (a 18-minute part read as 4:49:54) and then puts the next
+// part hours too late. TS parts are left to ffmpeg, as before.
+$d = temp_dir();
+@mkdir("$d/parts");
+file_put_contents("$d/parts/001.ts", "\x00\x00\x00\x18ftypmp42" . str_repeat("\0", 20));
+file_put_contents("$d/parts/002.ts", "\x00\x00\x00\x18ftypmp42" . str_repeat("\0", 20));
+file_put_contents("$d/parts/003.ts", "\x47" . str_repeat("\0", 187));
+file_put_contents("$d/meta.json", json_encode(['timeline' => [[0, 'a'], [1148.4, 'b'], [2290, 'c']], 'recorded_seconds' => 3000]));
+$list = concat_list($d, video_sources($d));
+check(strpos($list, "001.ts'\nduration 1148.400\n") !== false && strpos($list, "002.ts'\nduration 1141.600\n") !== false, 'MP4-type parts get their real length in the concat list');
+check(substr_count($list, 'duration') === 2, 'a TS part and the last part get none');
+file_put_contents("$d/meta.json", json_encode(['timeline' => [[0, 'a']], 'recorded_seconds' => 3000]));
+check(strpos(concat_list($d, video_sources($d)), 'duration') === false, 'timeline and parts don\'t match: no lengths stated (as before)');
+$ffT = trim((string)@shell_exec('command -v ffmpeg 2>/dev/null'));
+if ($ffT !== '' && exec_available()) {
+    // The real thing: two parts of init + MP4 pieces on a stream clock at 4:30:46, converted as the recorder does.
+    $e = temp_dir();
+    @exec(escapeshellarg($ffT) . ' -v error -f lavfi -i testsrc=size=160x90:rate=30 -f lavfi -i sine=sample_rate=48000 -t 20 -c:v libx264 -g 60 -c:a aac -output_ts_offset 16246 -f hls -hls_segment_type fmp4 -hls_time 2 -hls_list_size 0 -hls_fmp4_init_filename init.mp4 ' . escapeshellarg("$e/pl.m3u8"));
+    $segs = glob("$e/pl*.m4s") ?: [];
+    usort($segs, function ($a, $b) { return (int)preg_replace('/\D/', '', basename($a)) <=> (int)preg_replace('/\D/', '', basename($b)); });
+    if (count($segs) >= 4) {
+        @mkdir("$e/parts");
+        $half = intdiv(count($segs), 2);
+        foreach ([1 => array_slice($segs, 0, $half), 2 => array_slice($segs, $half)] as $n => $ss) {
+            file_put_contents("$e/parts/00$n.ts", file_get_contents("$e/init.mp4") . implode('', array_map('file_get_contents', $ss)));
+        }
+        file_put_contents("$e/meta.json", json_encode(['timeline' => [[0, 'a'], [$half * 2.0, 'b']], 'recorded_seconds' => 20]));
+        file_put_contents("$e/list.txt", concat_list($e, video_sources($e)));
+        @exec(escapeshellarg($ffT) . ' -v error -y -fflags +genpts -f concat -safe 0 -i ' . escapeshellarg("$e/list.txt") . ' -map 0:v? -map 0:a? -c copy -bsf:a aac_adtstoasc -avoid_negative_ts make_zero ' . escapeshellarg("$e/out.mp4"));
+        $len = (float)trim((string)@shell_exec('ffprobe -v error -show_entries format=duration -of csv=p=0 ' . escapeshellarg("$e/out.mp4") . ' 2>/dev/null'));
+        check($len > 19 && $len < 21.5, "two MP4-type parts on a stream clock convert to their real length ($len s, should be ~20)");
+    }
+}
+// A conversion that runs far past the recording's length is stopped (the timestamps jump) instead of crawling on for hours.
+$d = temp_dir();
+file_put_contents("$d/.convert_progress.txt", "out_time=21:27:22.000000\nprogress=continue\n");
+check(conversion_runaway_check($d, 9218.0) && is_file("$d/.convert_runaway"), 'ffmpeg at 21:27:22 of a 2:33:38 recording is stopped');
+file_put_contents("$d/.convert_progress.txt", "out_time=02:40:00.000000\nprogress=continue\n");
+check(!conversion_runaway_check($d, 9218.0), 'a few minutes past the length is still normal');
+
 // A conversion log that ffmpeg floods with the same warning is kept short: its start and its newest lines.
 $d = temp_dir();
 $GLOBALS['logFile'] = "$d/recorder.log";
