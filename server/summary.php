@@ -460,7 +460,7 @@ function summary_build_request(string $dir, array $meta, string $model): array
     $content[] = ['type' => 'text', 'text' => "\n## Chat (name: message, a time mark per minute)\n" . ($chatText !== '' ? $chatText : '(no chat)') . "\n</stream_material>\n\nWrite the summary now."];
     $params = [
         'model' => $model,
-        'max_tokens' => 16000, // long streams get long timelines; only what's written is paid for
+        'max_tokens' => 32000, // long streams get long timelines, and the model thinks first; only what's used is paid for
         'system' => summary_system_prompt() . (function_exists('ai_extras_prompt') ? ai_extras_prompt() : ''),
         'messages' => [['role' => 'user', 'content' => $content]],
     ];

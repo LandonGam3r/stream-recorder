@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.3.2'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.3.3'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -46,7 +46,8 @@ foreach ([
     'CONVERT_WHEN_IDLE'       => true,
     'CONVERT_SPEED'           => 0,
     'CONVERT_ATTEMPTS'        => 3,
-    'CONVERT_FRAGMENTED'      => true,
+    'CONVERT_FRAGMENTED'      => 'auto',
+    'CONVERT_MEMORY_MB'       => 1000,
     'YOUTUBE_PRIVACY'         => 'private',
     'YOUTUBE_CATEGORY'        => '20',
     'UPLOAD_BUDGET'           => 45,
@@ -2317,6 +2318,23 @@ function conversion_running(string $dir, array $job): bool
 }
 
 /**
+ * Normal or fragmented MP4 for this recording (CONVERT_FRAGMENTED, see config.example.php). A normal MP4 plays in
+ * every player, but ffmpeg keeps its index in memory: measured about 160 bytes per video frame and sound frame
+ * (30 MB per half hour at 60 fps), plus ~60 MB. Estimated here with some margin.
+ * @return array [bool fragmented, int estimated MB for a normal MP4]
+ */
+function convert_fragmented(string $dir, float $seconds): array
+{
+    $meta = json_decode((string)@file_get_contents("$dir/meta.json"), true) ?: [];
+    $fps = preg_match('/p(\d{2,3})/', (string)($meta['quality'] ?? ''), $m) ? (int)$m[1] : 60;   // "1080p30"; unknown: assume 60
+    $mb = (int)ceil(60 + $seconds * ($fps + 47) * 180 / 1048576);   // 47 = AAC sound frames per second at 48 kHz
+    $mode = CONVERT_FRAGMENTED;
+    if ($mode === false || $mode === 'never' || $mode === 0) return [false, $mb];
+    if ($mode === 'always') return [true, $mb];
+    return [$mb > (int)CONVERT_MEMORY_MB, $mb];   // 'auto', and true (the setting before 2.3.3)
+}
+
+/**
  * The concat list for ffmpeg. ffmpeg places each part after the previous one using that part's length as it measures
  * it, and for parts in the MP4 piece format (Twitch serves those for some channels since late 2026) newer ffmpeg
  * versions measure the END time on the stream's clock instead of the length: the next part then lands hours too late
@@ -2364,6 +2382,8 @@ function start_conversion(string $dir, int $attempt): bool
     file_put_contents($list, concat_list($dir, $sources));
     foreach ([$part, $prog, "$dir/.convert_exit", "$dir/.convert_pid", "$dir/conversion.log", "$dir/.convert_runaway"] as $f) @unlink($f);
 
+    $meta = json_decode((string)@file_get_contents("$dir/meta.json"), true) ?: [];
+    [$frag, $needMb] = convert_fragmented($dir, (float)($meta['recorded_seconds'] ?? 0));
     $speed = CONVERT_SPEED > 0 && ffmpeg_has_readrate($ff) ? (float)CONVERT_SPEED : 0;
     if (CONVERT_SPEED > 0 && !$speed) logmsg('This ffmpeg version has no speed limit option (-readrate) - converting at full speed');
     // Lowest CPU and disk priority, so the website and recordings come first.
@@ -2374,7 +2394,7 @@ function start_conversion(string $dir, int $attempt): bool
         . ($speed ? ' -readrate ' . $speed : '')
         . ' -fflags +genpts -f concat -safe 0 -i ' . escapeshellarg($list)
         . ' -map 0:v? -map 0:a? -c copy -bsf:a aac_adtstoasc -avoid_negative_ts make_zero'
-        . (CONVERT_FRAGMENTED ? ' -movflags +frag_keyframe+empty_moov+default_base_moof' : '')
+        . ($frag ? ' -movflags +frag_keyframe+empty_moov+default_base_moof -min_frag_duration 30000000' : '')
         . ' ' . escapeshellarg($part) . ' 2>> ' . escapeshellarg("$dir/conversion.log") . ' < /dev/null';   // appended: conversion_log_trim() can shorten it
     // The wrapper notes its pid and, when ffmpeg ends, ffmpeg's exit code.
     $exitF = escapeshellarg("$dir/.convert_exit");
@@ -2384,6 +2404,7 @@ function start_conversion(string $dir, int $attempt): bool
     @exec('nohup ' . $setsid . '/bin/sh -c ' . escapeshellarg($inner) . ' > /dev/null 2>&1 < /dev/null &');
 
     logmsg('MP4 conversion started in the background: ' . basename($dir) . ($attempt > 1 ? " (attempt $attempt)" : '')
+        . ($frag ? " as a fragmented MP4 (a normal one would need ~{$needMb} MB, more than CONVERT_MEMORY_MB " . CONVERT_MEMORY_MB . ')' : " as a normal MP4 (~{$needMb} MB)")
         . ($speed ? ' at max ' . $speed . 'x real-time speed' : ''));
     return true;
 }

@@ -2,6 +2,18 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.3.3] - 2026-12-18
+
+### Fixed
+- **Recordings opened slowly in MPC-HC and VLC, played only partly, or showed a wrong length in the Windows player.** The recorder wrote every recording as a *fragmented* MP4 (`CONVERT_FRAGMENTED`): thousands of small blocks without an overall index, and a header saying the video is 0 seconds long. Browsers don't mind; desktop players do. Recordings are now normal MP4s whenever ffmpeg's estimated memory fits the new `CONVERT_MEMORY_MB` (default 1000 MB: a normal MP4 needs about 30 MB per half hour at 60 fps). Only very long streams stay fragmented, now in larger blocks. The log says which type each conversion makes ([configuration.md](docs/configuration.md)).
+- **Live check-ins (and other AI answers) stopped mid-sentence.** Current Claude models think before they answer, and that thinking counts towards the answer's room, which for check-ins was only 300 tokens. Every request now has room for both (only what's used is paid for), and an answer that still runs out ends at its last whole sentence.
+
+### Added
+- **`pc-tools/fix-mp4`:** gives recordings you already downloaded a normal index, in place: drag a folder onto `Fix MP4.bat`. Only the small block headers are read and one index is added; the video isn't copied, so it takes seconds to minutes, and `--undo` puts a file back exactly as it was ([PC tools](pc-tools/README.md)).
+
+### Updating from 2.3.2
+Upload `server/record.php`, `server/ai.php`, `server/summary.php`, `server/config.example.php` and `dashboard/index.php`, and copy the `pc-tools/fix-mp4` folder to your PC. Your `config.php` keeps working: `CONVERT_FRAGMENTED` `true` now means "decide per recording". Set `CONVERT_MEMORY_MB` there if your host's memory limit is far from 3 GB.
+
 ## [2.3.2] - 2026-12-03
 
 ### Fixed
