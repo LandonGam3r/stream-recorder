@@ -118,18 +118,20 @@ Landon also asked whether live check-ins, which ask Claude every half hour durin
 
 The next morning a real problem came in: a 2½-hour Twitch recording that wouldn't convert. Three attempts of three to six hours each, all stopped by the host, and a log of twenty thousand identical lines. The numbers in the log gave it away: the video's clock jumped forward by 4 hours 30 minutes, exactly how long the stream had been live when the recording started. Three commands Landon ran on the server showed why. Twitch had started sending this channel in a newer format, and the newer ffmpeg on the server measured each part's length as its end time on the stream's clock. Claude reproduced it with a 40-second test video that came out 17 minutes long, and 2.3.2 had the recorder tell ffmpeg each part's length itself.
 
+Two weeks later, moving recordings to his PC, Landon found that they wouldn't play properly in MPC-HC or VLC, while the dashboard played them fine. The cause went back to an early decision: to keep ffmpeg's memory low on the host, every recording was written as a fragmented MP4, thousands of small blocks with no overall index. A small script that read only the file's structure counted 30,319 blocks in one 8-hour stream. Claude measured what a normal MP4 would cost in memory, about 570 MB for that stream, and Landon looked up his host's limit: 2.9 GB. So 2.3.3 makes normal MP4s whenever they fit in about a third of that. For the recordings already on his PC, Claude wrote a tool that gives a fragmented file a normal index in place, without copying the video, checked packet by packet against ffmpeg that nothing else changed, and made it undoable. The same release fixed live check-ins that stopped mid-sentence: the newer Claude models think before they answer, and that thinking had used up the room the answer was given.
+
 A bigger idea went on the list for later: if the platforms ever make direct recording impossible, record through a real browser on a rented server, the way Landon used to do by hand with a screen recorder.
 
-## In numbers (at 2.3.2)
+## In numbers (at 2.3.3)
 
 | | |
 |---|---|
-| From first question to 2.3.2 | about two and a half weeks (first public release 22 November, 2.3.2 on 3 December) |
-| Releases | 27 (1.0.0 … 1.8.6, 2.0.0 … 2.3.2) |
+| From first question to 2.3.3 | about four weeks (first public release 22 November, 2.3.3 on 18 December) |
+| Releases | 28 (1.0.0 … 1.8.6, 2.0.0 … 2.3.3) |
 | Commits | about 80 |
 | Code | about 17,900 lines: PHP ~12,900, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
 | Documentation | about 34,000 words: 20 guides, 8 decision records, the changelog and this story |
-| Automated checks | 269 unit checks, 63 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
+| Automated checks | 277 unit checks, 63 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
 | Conversation | one long working session of about 270 turns between Landon and Claude |
 

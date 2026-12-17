@@ -24,7 +24,8 @@ Copy `server/config.example.php`.
 | `CONVERT_WHEN_IDLE` | `true` | Start conversions and YouTube uploads only while nothing records. |
 | `CONVERT_SPEED` | `0` | Conversion speed cap as a multiple of real time (`0` = no cap). `4` suits a ~7 MB/s host IO limit. |
 | `CONVERT_ATTEMPTS` | `3` | Retries for a conversion that fails or is stopped. |
-| `CONVERT_FRAGMENTED` | `true` | Fragmented MP4: flat ~50 MB memory however long the stream. |
+| `CONVERT_FRAGMENTED` | `'auto'` | MP4 type. `'auto'` (and `true`): a normal MP4, which plays in every player, when ffmpeg's estimated memory fits `CONVERT_MEMORY_MB`; else fragmented (flat ~50 MB, but desktop players open it slowly and show a wrong length). `false`: always normal. `'always'`: always fragmented (the behaviour before 2.3.3). |
+| `CONVERT_MEMORY_MB` | `1000` | The most memory a conversion may use. A normal MP4 needs about 30 MB per half hour at 60 fps (~570 MB for 8.5 h). About a third of your host's memory limit (cPanel → Resource Usage → Physical Memory Usage). |
 | `YOUTUBE_PRIVACY` | `'private'` | `private`, `unlisted` or `public` (Google forces private for unaudited apps, see [youtube.md](youtube.md)). |
 | `YOUTUBE_CATEGORY` | `'20'` | YouTube category id (20 = Gaming). |
 | `UPLOAD_BUDGET` | `45` | Seconds of uploading per run; the upload continues next run. |

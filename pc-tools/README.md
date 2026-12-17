@@ -1,6 +1,6 @@
 # PC tools
 
-Four optional tools for your own computer, each in its own folder. All of them also work on their own, without the recorder.
+Five optional tools for your own computer, each in its own folder. All of them also work on their own, without the recorder.
 
 | Folder | Tool | Start with |
 |---|---|---|
@@ -8,6 +8,7 @@ Four optional tools for your own computer, each in its own folder. All of them a
 | `scan/` | PC scan: subtitles, translation, free AI summary | `scan.html` (Chrome or Edge) |
 | `summarize/` | AI summary of a YouTube or Twitch link, or a recording folder | `Summarize.bat` |
 | `youtube-uploader/` | Uploads video folders to YouTube | `YouTube Uploader.bat` |
+| `fix-mp4/` | Makes recordings from before 2.3.3 open quickly in MPC-HC, VLC and the Windows player | drag a folder onto `Fix MP4.bat` |
 
 **Coming from an older version?** These tools used to sit together in `pc-tools`. Replace the folder with the new one. The YouTube uploader moves its sign-ins and settings (`client_secret.json`, `accounts`, `config.json`, `uploads.json`) from the old place into its own folder the first time you start it.
 
@@ -91,6 +92,17 @@ Defaults can go in `summarize/config.json`: `model`, `pictures`, `whisper_model`
 - **Without Deno**, YouTube offers yt-dlp only a few formats: the video download may fail. The summary then goes ahead with the captions and chat, without pictures, and the tool says so.
 - **Without ffmpeg**, picture and sound are downloaded as separate files (fine for the summary).
 - **If links stop working after a while**, update yt-dlp: `py -m pip install -U "yt-dlp[default]"`. Sites change often; yt-dlp keeps up.
+
+## Fix MP4 (`fix-mp4/`): recordings that play slowly or with a wrong length
+
+Until 2.3.3 the recorder wrote every recording as a *fragmented* MP4: thousands of small blocks without an overall index. Browsers (and the dashboard) don't mind, but MPC-HC and VLC first walk through every block, which takes long or shows only part of the video, and the Windows player gets the length and timer wrong. From 2.3.3 recordings are normal MP4s (only very long ones on hosts with little memory stay fragmented).
+
+For recordings you already downloaded: drag a recording folder, or your whole recordings folder, onto **`Fix MP4.bat`**. Each fragmented `video.mp4` gets a normal index; the rest is left alone.
+
+- **Fast and safe:** it reads only the small block headers and adds one index at the end of the file. The video and sound aren't touched or copied, so even a 30 GB recording takes seconds to a few minutes and needs no extra disk space.
+- **Can be undone:** what it changes is noted first in `video.mp4.fix-undo.json`; `py fix_mp4.py --undo video.mp4` puts the file back exactly as it was. Delete that file once you're happy.
+- **Only checking:** `py fix_mp4.py --check <folder>` says which files need it.
+- Needs Python 3.8 or newer, nothing else (no ffmpeg, no packages).
 
 ## YouTube uploader (`youtube-uploader/yt_uploader.py`)
 

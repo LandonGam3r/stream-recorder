@@ -74,9 +74,16 @@ define('CONVERT_SPEED', 0);
 // How often a conversion that crashes or is stopped by the host is retried.
 define('CONVERT_ATTEMPTS', 3);
 
-// Fragmented MP4: flat memory use (~50 MB) however long the stream. A normal MP4 needs memory that
-// grows with the length (150+ MB for 3.5 h at 60 fps), which hosting memory limits can kill.
-define('CONVERT_FRAGMENTED', true);
+// MP4 type. A normal MP4 plays in every player (MPC-HC, VLC, the Windows player), but ffmpeg keeps its index in
+// memory while converting: about 30 MB per half hour at 60 fps (570 MB for 8.5 h). A fragmented MP4 needs a flat
+// ~50 MB, but desktop players load it slowly or show a wrong length (browsers don't mind).
+//   'auto' (or true): a normal MP4 when the estimate fits CONVERT_MEMORY_MB, else fragmented (in larger blocks)
+//   false: always normal          'always': always fragmented (how 2.3.2 and earlier worked)
+// Already made fragmented MP4s: pc-tools/fix-mp4 gives them a normal index.
+define('CONVERT_FRAGMENTED', 'auto');
+// The most memory a conversion may use, in MB. About a third of your host's memory limit
+// (cPanel -> Resource Usage -> Physical Memory Usage) leaves room for the website and the recordings.
+define('CONVERT_MEMORY_MB', 1000);
 
 // ---------------------------------------------------------------- YouTube upload (optional)
 

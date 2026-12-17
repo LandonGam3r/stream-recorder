@@ -128,3 +128,15 @@ $segs = array_map(function ($i) { return ['seq' => 100 + $i, 'dur' => 5.0]; }, r
 same(catch_up_start($segs, 30), 174, 'live point: the last 30 seconds');
 same(catch_up_start($segs, 4 * 60 + 60), 120, 'a stream that started 4 minutes ago: from (about) its beginning');
 same(catch_up_start(array_slice($segs, 0, 4), 30), 0, 'a short window (Twitch, Kick): everything');
+
+// Normal or fragmented MP4 (2.3.3): normal plays in every player, but its index costs memory while converting.
+$d = temp_dir();
+file_put_contents("$d/meta.json", json_encode(['quality' => '1080p60 (source)']));
+[$fr, $mb] = convert_fragmented($d, 2 * 3600);
+check(!$fr && $mb > 150 && $mb < 300, "2 h at 60 fps: a normal MP4 (~$mb MB)");
+[$fr, $mb] = convert_fragmented($d, 8.5 * 3600);
+check(!$fr && $mb > 500 && $mb <= CONVERT_MEMORY_MB, "8.5 h at 60 fps: still a normal MP4 within " . CONVERT_MEMORY_MB . " MB (~$mb MB)");
+[$fr, $mb] = convert_fragmented($d, 24 * 3600);
+check($fr, "24 h at 60 fps: fragmented, a normal one would need ~$mb MB");
+file_put_contents("$d/meta.json", json_encode(['quality' => '1080p30']));
+check(convert_fragmented($d, 8.5 * 3600)[1] < $mb, 'fewer frames per second, less memory');
