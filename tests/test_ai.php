@@ -103,3 +103,9 @@ same(ai_checkins_wanted(['checkins' => 'watching']), true, 'check-ins: the dashb
 touch($seenF, time() - 900);
 same(ai_checkins_wanted([]), false, 'check-ins: default "watching", dashboard closed 15 min ago');
 if ($seenKeep === null) @unlink($seenF); else touch($seenF, $seenKeep);
+
+// An answer that hits the token limit (current models think first, and thinking counts) ends at a whole sentence (2.3.3).
+same(ai_whole_sentences("The streamers are baking. They miss vanilla sugar, so C"), 'The streamers are baking.', 'cut-off answer: ends at the last whole sentence');
+same(ai_whole_sentences("They bake cookies and the chat is cheering them o"), 'They bake cookies and the chat is cheering them o…', 'no whole sentence: marked with …');
+same(ai_whole_sentences("Short. Then a very long second sentence that goes on and on and on and on without end"), 'Short. Then a very long second sentence that goes on and on and on and on without end…', 'a tiny first sentence is not all that is kept');
+check(AI_MIN_MAX_TOKENS >= 2000, 'every request leaves room for thinking');
