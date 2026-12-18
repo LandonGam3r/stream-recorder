@@ -99,7 +99,8 @@ Until 2.3.3 the recorder wrote every recording as a *fragmented* MP4: thousands 
 
 For recordings you already downloaded: drag a recording folder, or your whole recordings folder, onto **`Fix MP4.bat`**. Each fragmented `video.mp4` gets a normal index; the rest is left alone.
 
-- **Fast and safe:** it reads only the small block headers and adds one index at the end of the file. The video and sound aren't touched or copied, so even a 30 GB recording takes seconds to a few minutes and needs no extra disk space.
+- **Fast and safe:** it reads only the small block headers, adds one index at the end of the file and gives the file the layout of a normal MP4. The video and sound aren't touched or copied, so even a 30 GB recording takes seconds to a few minutes and needs no extra disk space.
+- **Fixed with 2.3.3's version?** Run it again (2.3.4 or newer): it puts such a file back and fixes it the new way. The 2.3.3 version left the file labelled as fragmented, which made Windows Explorer crash on it.
 - **Can be undone:** what it changes is noted first in `video.mp4.fix-undo.json`; `py fix_mp4.py --undo video.mp4` puts the file back exactly as it was. Delete that file once you're happy.
 - **Only checking:** `py fix_mp4.py --check <folder>` says which files need it.
 - Needs Python 3.8 or newer, nothing else (no ffmpeg, no packages).

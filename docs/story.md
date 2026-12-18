@@ -120,14 +120,16 @@ The next morning a real problem came in: a 2½-hour Twitch recording that wouldn
 
 Two weeks later, moving recordings to his PC, Landon found that they wouldn't play properly in MPC-HC or VLC, while the dashboard played them fine. The cause went back to an early decision: to keep ffmpeg's memory low on the host, every recording was written as a fragmented MP4, thousands of small blocks with no overall index. A small script that read only the file's structure counted 30,319 blocks in one 8-hour stream. Claude measured what a normal MP4 would cost in memory, about 570 MB for that stream, and Landon looked up his host's limit: 2.9 GB. So 2.3.3 makes normal MP4s whenever they fit in about a third of that. For the recordings already on his PC, Claude wrote a tool that gives a fragmented file a normal index in place, without copying the video, checked packet by packet against ffmpeg that nothing else changed, and made it undoable. The same release fixed live check-ins that stopped mid-sentence: the newer Claude models think before they answer, and that thinking had used up the room the answer was given.
 
+The fix tool had a flaw of its own. Within the hour, Windows Explorer crashed whenever Landon right-clicked a fixed recording. The tool had left the file labelled as fragmented and full of unused blocks; VLC didn't mind, but Windows' own reader did. 2.3.4 made the result indistinguishable from a normal MP4 that ffmpeg writes itself, down to the order of its tables, and checked that byte for byte. The lesson was an old one: comparing with the reference beats "it plays here".
+
 A bigger idea went on the list for later: if the platforms ever make direct recording impossible, record through a real browser on a rented server, the way Landon used to do by hand with a screen recorder.
 
-## In numbers (at 2.3.3)
+## In numbers (at 2.3.4)
 
 | | |
 |---|---|
-| From first question to 2.3.3 | about four weeks (first public release 22 November, 2.3.3 on 18 December) |
-| Releases | 28 (1.0.0 … 1.8.6, 2.0.0 … 2.3.3) |
+| From first question to 2.3.4 | about four weeks (first public release 22 November, 2.3.4 on 18 December) |
+| Releases | 29 (1.0.0 … 1.8.6, 2.0.0 … 2.3.4) |
 | Commits | about 80 |
 | Code | about 17,900 lines: PHP ~12,900, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
 | Documentation | about 34,000 words: 20 guides, 8 decision records, the changelog and this story |
