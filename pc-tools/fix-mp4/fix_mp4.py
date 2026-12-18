@@ -6,10 +6,11 @@ Until 2.3.3 the recorder wrote long recordings as *fragmented* MP4: thousands of
 index, and a header that says the video is 0 seconds long. Browsers don't mind; MPC-HC and VLC first walk through
 every block (a long wait, or only part of the video), and the Windows player shows a wrong length.
 
-This tool gives such a file a normal index, in place: it reads only the block headers (a few MB), adds one complete
-index (moov) at the end of the file and marks the old headers as unused. The video and sound themselves are not
-touched or copied, so it takes seconds to a few minutes even for a 30 GB file, and needs no extra disk space.
-Everything it changes is noted first in <file>.fix-undo.json, so --undo puts the file back exactly as it was.
+This tool turns such a file into a normal MP4, in place: it reads only the block headers (a few MB), adds one complete
+index (moov) at the end of the file, makes everything before it one data block (mdat) and labels the file as a normal
+MP4 - the same layout ffmpeg writes. The video and sound themselves are not touched or copied, so it takes seconds to
+a few minutes even for a 30 GB file, and needs no extra disk space. Everything it changes is noted first in
+<file>.fix-undo.json, so --undo puts the file back exactly as it was.
 
     py fix_mp4.py <file or folder> [...]      fix fragmented MP4s (a folder: every *.mp4 in it and below)
     py fix_mp4.py --check <file or folder>    only say which files need it
@@ -241,7 +242,10 @@ def fix_edts(trak, o, h, s, movie_dur):
         used = sum(e[0] for e in ents if e[0])
         for e in ents:
             if e[0] == 0 and e[1] >= 0: e[0] = max(0, movie_dur - used)
-        body = struct.pack('>I', len(ents)) + b''.join(struct.pack('>Qqi', a, m, r) for a, m, r in ents)
+        if all(a < 2 ** 32 and -2 ** 31 <= m < 2 ** 31 for a, m, _r in ents):    # version 0, as ffmpeg writes it
+            body = struct.pack('>I', len(ents)) + b''.join(struct.pack('>IiI', a, m, r) for a, m, r in ents)
+            return box(b'edts', fullbox(b'elst', 0, 0, body))
+        body = struct.pack('>I', len(ents)) + b''.join(struct.pack('>QqI', a, m, r) for a, m, r in ents)
         return box(b'edts', fullbox(b'elst', 1, 0, body))
     return bytes(trak[o:o + s])
 
@@ -251,11 +255,14 @@ def build_container(b, o, h, s, tr, is_video, media_dur):
     t = bytes(b[o + 4:o + 8])
     out = b''
     if t == b'stbl':
-        for ct, co, ch, cs in children(b, o + h, o + s):
-            if ct in (b'stsd', b'sgpd', b'sbgp'): out += bytes(b[co:co + cs])   # descriptions stay
-        tables = stbl_tables(tr, is_video)
-        if is_video and len(tr.sync) < len(tr.sizes): tables.append(stss_box(tr))   # which samples are keyframes
-        return box(b'stbl', out + b''.join(tables))
+        keep = {ct: bytes(b[co:co + cs]) for ct, co, ch, cs in children(b, o + h, o + s) if ct in (b'stsd', b'sgpd', b'sbgp')}
+        tables = {x[4:8]: x for x in stbl_tables(tr, is_video)}
+        if is_video and len(tr.sync) < len(tr.sizes): tables[b'stss'] = stss_box(tr)   # which samples are keyframes
+        # In the order ffmpeg writes them: some players expect it.
+        order = [keep.get(b'stsd', b''), tables.get(b'stts', b''), tables.get(b'stss', b''), tables.get(b'ctts', b''),
+                 tables.get(b'stsc', b''), tables.get(b'stsz', b''), tables.get(b'stco', b'') or tables.get(b'co64', b''),
+                 keep.get(b'sgpd', b''), keep.get(b'sbgp', b'')]
+        return box(b'stbl', b''.join(order))
     for ct, co, ch, cs in children(b, o + h, o + s):
         if ct == b'mdhd': out += set_duration(bytes(b[co:co + cs]), media_dur)
         elif ct in (b'minf', b'stbl'): out += build_container(b, co, ch, cs, tr, is_video, media_dur)
@@ -263,21 +270,43 @@ def build_container(b, o, h, s, tr, is_video, media_dur):
     return box(t, out)
 
 
+FRAGMENT_BRANDS = (b'iso5', b'iso6', b'iso8', b'dash', b'cmfc', b'cmf2', b'msdh', b'msix', b'frag')
+NORMAL_BRANDS = (b'isom', b'iso2', b'avc1', b'mp41')
+FORMAT = 2   # version of what this tool writes (1 = 2.3.3: free boxes and the fragmented brands left in place)
+
+
+def normal_ftyp(ftyp):
+    """The same ftyp with the brands of a normal MP4 (Windows reads iso5/iso6 as "fragmented")."""
+    b = bytearray(ftyp)
+    if bytes(b[8:12]) in FRAGMENT_BRANDS or bytes(b[8:12]) == b'isom': b[8:12] = b'isom'
+    k = 0
+    for o in range(16, len(b) - 3, 4):
+        b[o:o + 4] = NORMAL_BRANDS[k] if k < len(NORMAL_BRANDS) else NORMAL_BRANDS[0]
+        k += 1
+    return bytes(b)
+
+
 def fix(path, log):
     undo = path + '.fix-undo.json'
     if os.path.exists(undo):
-        log('%s: already fixed (undo file present) - skipped' % path); return 'skipped'
+        u = json.load(open(undo))
+        if u.get('format') == FORMAT:
+            log('%s: already fixed - skipped' % path); return 'skipped'
+        log('%s: fixed by an earlier version of this tool - putting it back first' % path)
+        undo_fix(path, log)
     if not needs_fix(path):
         log('%s: not fragmented - nothing to do' % path); return 'ok'
     size = os.path.getsize(path)
     with open(path, 'rb') as f:
-        moov = None; moov_at = None
+        ftyp = None; moov = None; moov_at = None
         for t, o, h, s in top_level(f, size):
+            if t == b'ftyp' and o == 0 and s <= 64: f.seek(0); ftyp = f.read(s)
             if t == b'moov':
                 f.seek(o); moov = bytearray(f.read(s)); moov_at = o
                 if h == 16: raise ValueError('unsupported 64-bit moov header')
                 break
-        if moov is None: raise ValueError('no moov box found')
+        if moov is None or ftyp is None: raise ValueError('no ftyp or moov box at the start')
+        if len(moov) < 16: raise ValueError('moov too small')
         tracks = {}
         for t, o, h, s in children(moov, 8, len(moov)):
             if t == b'trak':
@@ -289,18 +318,22 @@ def fix(path, log):
                         p = o2 + h2; tid = u32(moov, p + 4)
                         if tid in tracks: tracks[tid].defaults = (u32(moov, p + 8), u32(moov, p + 12), u32(moov, p + 16), u32(moov, p + 20))
         log('%s: reading the block headers…' % os.path.basename(path))
-        changes = read_fragments(f, size, tracks, log)
+        blocks = read_fragments(f, size, tracks, log)
     newmoov = rebuild_moov(moov, tracks)
+    # The new layout, like a normal ffmpeg MP4: ftyp, one mdat from the old moov up to the new one, moov at the end.
+    mdat_head = struct.pack('>I4sQ', 1, b'mdat', size - moov_at)        # 64-bit size: everything up to the new moov
+    new_ftyp = normal_ftyp(ftyp)
     # Undo notes first, then the changes: an interruption can always be undone.
     with open(undo, 'w') as u:
-        json.dump({'size': size, 'types': [[moov_at + 4, 'moov']] + changes, 'made_by': 'Stream Recorder fix_mp4.py'}, u)
+        json.dump({'format': FORMAT, 'size': size, 'made_by': 'Stream Recorder fix_mp4.py',
+                   'bytes': [[0, ftyp.hex()], [moov_at, bytes(moov[:16]).hex()]]}, u)
         u.flush(); os.fsync(u.fileno())
     with open(path, 'r+b') as f:
         f.seek(size); f.write(newmoov)
-        f.seek(moov_at + 4); f.write(b'free')
-        for off, _t in changes: f.seek(off); f.write(b'free')
+        f.seek(moov_at); f.write(mdat_head)
+        f.seek(0); f.write(new_ftyp)
         f.flush(); os.fsync(f.fileno())
-    log('%s: fixed - %d blocks, index of %.1f MB added' % (os.path.basename(path), len(changes), len(newmoov) / 1048576))
+    log('%s: fixed - %d blocks made into one, index of %.1f MB added' % (os.path.basename(path), len(blocks), len(newmoov) / 1048576))
     return 'fixed'
 
 
@@ -309,7 +342,8 @@ def undo_fix(path, log):
     if not os.path.exists(undo): log('%s: no undo file - nothing to undo' % path); return
     u = json.load(open(undo))
     with open(path, 'r+b') as f:
-        for off, t in u['types']: f.seek(off); f.write(t.encode('latin1'))
+        for off, t in u.get('types', []): f.seek(off); f.write(t.encode('latin1'))      # written by version 1
+        for off, hx in u.get('bytes', []): f.seek(off); f.write(bytes.fromhex(hx))
         f.truncate(u['size'])
     os.remove(undo)
     log('%s: put back as it was' % path)

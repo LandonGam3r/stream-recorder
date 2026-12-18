@@ -33,8 +33,16 @@ class FixMp4(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('fine', run('--check', src).stdout)
         self.assertEqual(packets(src), before)
-        top = open(src, 'rb').read()
-        self.assertNotIn(b'moof', top[:64])
+        # The layout of a normal ffmpeg MP4: ftyp (labelled as a normal MP4, not iso5/iso6), one mdat, moov.
+        data = open(src, 'rb').read()
+        top, o = [], 0
+        while o + 8 <= len(data):
+            size = int.from_bytes(data[o:o + 4], 'big'); kind = data[o + 4:o + 8]
+            if size == 1: size = int.from_bytes(data[o + 8:o + 16], 'big')
+            top.append(kind); o += size
+        self.assertEqual(top, [b'ftyp', b'mdat', b'moov'])
+        self.assertEqual(data[8:12], b'isom')
+        self.assertNotIn(b'iso6', data[:40])
         if shutil.which('ffprobe'):                       # the frame count is known now: 30 s at 30 fps
             probe = subprocess.run([shutil.which('ffprobe'), '-v', 'error', '-select_streams', 'v', '-show_entries',
                                     'stream=nb_frames', '-of', 'csv=p=0', src], capture_output=True, text=True).stdout

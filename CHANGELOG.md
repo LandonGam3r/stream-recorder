@@ -2,6 +2,11 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.3.4] - 2026-12-18
+
+### Fixed
+- **Windows Explorer crashed on recordings fixed with 2.3.3's Fix MP4** (right-click, or after opening one in MPC-HC). The tool left the file labelled as fragmented (`iso5`/`iso6`) and kept tens of thousands of unused blocks at the top level; Windows' file reader trusted the label. Fix MP4 now gives the file exactly the layout of a normal MP4 written by ffmpeg: one data block, the index at the end, a normal label, its tables in ffmpeg's order (and byte for byte the same). Files fixed by the 2.3.3 version are put back and fixed again automatically. Only `pc-tools/fix-mp4` changed (and the version number).
+
 ## [2.3.3] - 2026-12-18
 
 ### Fixed
