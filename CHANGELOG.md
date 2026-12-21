@@ -2,6 +2,15 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.3.5] - 2026-12-21
+
+### Fixed
+- **Gap repair filled nothing when the start of the stream was missing.** Twitch dates the VOD a few seconds after the stream's official start (22:27:59 vs 22:27:54), so a hole beginning at the stream's start looked like it was before the VOD and was skipped without a word ("0 of 1 hole(s) filled"). A hole that begins up to a minute before the VOD is now filled from the VOD's first second.
+- **"Could not open the VOD (subscribers only?)" after a single try.** Right after a long stream Twitch may still be finishing the VOD. Opening it is now tried again every 5 minutes for up to an hour, and the log says what actually failed (no access token, or Twitch's HTTP answer) instead of guessing.
+
+### Changed
+- The log has one line per hole with its outcome ("start of the stream, 13 s: filled" or the reason), and a late start is described as "start missed (13 s)" rather than "ad breaks, drops", in the log and in the stream's summary.
+
 ## [2.3.4] - 2026-12-18
 
 ### Fixed

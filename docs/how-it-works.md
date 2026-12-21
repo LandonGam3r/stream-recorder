@@ -58,11 +58,12 @@ The playback session is reused between runs (~20 min), so to Twitch it looks lik
 A live recording can have holes: an ad break shown to you (without the ad-free token), a piece the server missed while busy, or a start a little after the stream began. Twitch keeps the whole stream as a VOD, so after the stream ends the recorder fills those holes from it (`GAP_REPAIR`, Twitch only):
 
 1. **Find:** holes of 4 seconds or more come from `meta.json` → `timeline` (each part's wall-clock start and length), plus up to 10 minutes missed at the start.
-2. **Wait for the VOD:** up to an hour for Twitch to publish it. Streamers who don't keep VODs, or delete them, just get no repair.
+2. **Wait for the VOD:** up to an hour for Twitch to publish it. Streamers who don't keep VODs, or delete them, just get no repair. A VOD that is found but can't be opened yet (Twitch may still be finishing it after a long stream) is tried again every 5 minutes within that hour; the log names Twitch's actual answer.
+   - Twitch dates a VOD a few seconds after the stream's start, so a missed start is filled from the VOD's first second when it begins up to a minute earlier.
 3. **Fill:** the matching VOD segments are saved as `parts/NNN_fill.ts`, right after the part before the hole, so the conversion joins everything in order. Chat times and moments after a fill are shifted to match.
 4. **Convert** as usual. The MP4 conversion waits while a repair runs (at most 6 hours, then it goes ahead without).
 
-The recording's line on the dashboard says how many holes were filled and how much time was added.
+The recording's line on the dashboard says how many holes were filled and how much time was added. The log has one line per hole ("start of the stream, 13 s: filled", or why not), and names a late start as "start missed" rather than an ad break.
 
 ## Conversion
 

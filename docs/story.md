@@ -122,18 +122,20 @@ Two weeks later, moving recordings to his PC, Landon found that they wouldn't pl
 
 The fix tool had a flaw of its own. Within the hour, Windows Explorer crashed whenever Landon right-clicked a fixed recording. The tool had left the file labelled as fragmented and full of unused blocks; VLC didn't mind, but Windows' own reader did. 2.3.4 made the result indistinguishable from a normal MP4 that ffmpeg writes itself, down to the order of its tables, and checked that byte for byte. The lesson was an old one: comparing with the reference beats "it plays here".
 
+Three days later Landon noticed that gap repair hadn't filled a single second in three streams, while the log blamed subscriber-only VODs on a channel that had none. The holes were all the first seconds of the stream, before the recorder joined, and Twitch dates its VOD a few seconds after the stream's official start. To the repair, the hole began before the VOD existed, so it skipped it quietly. 2.3.5 starts such a hole at the VOD's first second, keeps trying a VOD that isn't ready yet instead of giving up at once, and logs Twitch's real answer instead of a guess.
+
 A bigger idea went on the list for later: if the platforms ever make direct recording impossible, record through a real browser on a rented server, the way Landon used to do by hand with a screen recorder.
 
-## In numbers (at 2.3.4)
+## In numbers (at 2.3.5)
 
 | | |
 |---|---|
-| From first question to 2.3.4 | about four weeks (first public release 22 November, 2.3.4 on 18 December) |
-| Releases | 29 (1.0.0 … 1.8.6, 2.0.0 … 2.3.4) |
+| From first question to 2.3.5 | about a month (first public release 22 November, 2.3.5 on 21 December) |
+| Releases | 30 (1.0.0 … 1.8.6, 2.0.0 … 2.3.5) |
 | Commits | about 80 |
 | Code | about 17,900 lines: PHP ~12,900, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
 | Documentation | about 34,000 words: 20 guides, 8 decision records, the changelog and this story |
-| Automated checks | 277 unit checks, 63 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
+| Automated checks | 285 unit checks, 63 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
 | Conversation | one long working session of about 270 turns between Landon and Claude |
 
