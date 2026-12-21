@@ -28,13 +28,16 @@ Plain PHP, no database, no framework, no build step. Upload two folders and add 
 - **Lossless MP4.** Finished streams are converted to MP4 without re-encoding, in the background, at a speed your host can handle.
 - **Web dashboard.** A home page with what's going on, a page per streamer with their picture and recordings (with preview pictures), alerts, disk IO and a **status page** with the last 60 days of every part. *Setup check* tells you what your host can do and what's missing.
 - **Search everything.** One search over the chat, the spoken words, summaries, titles and bookmarks of every recording, with the moment one click away. Old video can be deleted by itself per streamer while the text stays searchable.
+- **Clips and Shorts.** Claude picks the best moments; cut them as clips or as vertical Shorts with their own title and thumbnail, by hand or automatically, and send them to YouTube. While a stream is live, a burst in chat can become a clip on Twitch ([details](docs/clips.md)).
+- **Ask about every stream.** One question over all your recordings, answered with links to the moments. Not happened yet? Claude checks every new stream and tells you when it does.
+- **Up to 1440p and 4K.** Quality per streamer, including Twitch's newer high-resolution formats.
 - **Player with chat and moments.** Chat docked, in a separate window or on the video; raids, gift subs, hype bursts, the viewer curve and your own bookmarks on one strip. Search chat by name or text, preview pictures on the seek bar, movable subtitles. Downloads to your PC first for smooth playback, or streams.
 - **Text view.** Summary, spoken words, chat and moments of a stream as one readable page that opens instantly, even for long streams.
 - **Optional YouTube upload.** Upload finished streams per streamer, resumable for files of any size. *Moments* rules tag the title and description with timestamps. Any recording can also be uploaded by hand.
 - **AI summary of each stream (optional).** A written overview with a timeline and highlights, from what the streamer said, the chat and pictures from the video. Written by Claude (well under 1 cent per stream) or, free, by Chrome's built-in AI on your PC. With Claude it can also add YouTube chapters and a thumbnail, pick clips and cut them (or vertical Shorts with the streamer's face cam on top), answer questions about a stream, check in on live streams and write a weekly digest ([details](docs/ai-summary.md)).
 - **Subtitles and translation (optional).** A PC scan recognises what the streamer says, in the browser on your own graphics card: subtitles, translated subtitles and chat, and spoken-word moments ([details](docs/pc-scan.md)).
 - **Optional ad-free recording.** Uses your own Twitch login where your account is ad-free (subscriptions/Turbo).
-- **Built for shared hosting.** Works within short process lifetimes, disk IO limits, memory limits and blocked ports; [details](docs/how-it-works.md).
+- **Built for shared hosting.** Works within short process lifetimes, disk IO limits (one budget for all heavy work), memory limits and blocked ports; [details](docs/how-it-works.md).
 - **Secure by default.** Login with a long random key, HTTPS forced, brute-force protection that also works behind Cloudflare, tokens encrypted with a passphrase that is never stored next to them. No tracking of any kind. See [docs/security.md](docs/security.md).
 
 | Player with chat and moments | Search all recordings |
@@ -42,6 +45,8 @@ Plain PHP, no database, no framework, no build step. Upload two folders and add 
 | ![Player](docs/images/player.png) | ![Search](docs/images/search.png) |
 | **Text view** | **Streamer page** |
 | ![Text view](docs/images/text-view.png) | ![Streamer page](docs/images/streamer-card.png) |
+| **Clips and Shorts** | **On a phone** |
+| ![Clips](docs/images/clips.png) | ![On a phone](docs/images/phone.png) |
 
 ## Quick start
 
@@ -53,7 +58,7 @@ cd stream-recorder
 ./start-local.sh
 ```
 
-Open the address it prints, log in with the key it shows, and add a streamer. Needs PHP 8.0+ (with curl) and, for MP4 conversion, ffmpeg. → [docs/install-local.md](docs/install-local.md)
+Open the address it prints, log in with the key it shows, and add a streamer. Needs PHP 8.3+ (with curl) and, for MP4 conversion, ffmpeg. → [docs/install-local.md](docs/install-local.md)
 
 ### In Docker
 

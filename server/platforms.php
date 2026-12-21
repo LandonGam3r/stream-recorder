@@ -671,7 +671,8 @@ function youtube_ytdlp_hls(string $videoId, bool $fresh = false): ?string
     $q = '';
     $audio = '';
     $bestA = -1.0;
-    $cap = defined('QUALITY') && preg_match('/^(\d{3,4})p/', (string)QUALITY, $qm) ? (int)$qm[1] : 0;   // e.g. 480p30: at most 480 lines
+    $wantQ = function_exists('quality_wanted') ? quality_wanted((string)($GLOBALS['channel'] ?? '')) : (defined('QUALITY') ? (string)QUALITY : 'best');
+    $cap = preg_match('/^(\d{3,4})(p|$)/', $wantQ, $qm) ? (int)$qm[1] : 0;   // e.g. 480p30: at most 480 lines
     foreach ((array)($j['formats'] ?? []) as $f) {
         if (strpos((string)($f['protocol'] ?? ''), 'm3u8') === false || !preg_match('#^https://#', (string)($f['url'] ?? ''))) continue;
         $h = (int)($f['height'] ?? 0);

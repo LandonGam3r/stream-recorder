@@ -200,6 +200,7 @@ function process_scans(): void
         foreach ($waiting as $d) scan_update($d, function (array &$x) use ($n) { $x['note'] = $n; });
     };
     foreach ($convertQ as $j) if (!empty($j['started'])) { $note('waits for the running MP4 conversion to finish'); return; }
+    if (function_exists('load_busy') && ($b = load_busy()) !== null) { $note("waits for another job ($b) to finish"); return; }
     // Only the sound is read, so it may run during a recording - at half speed, to leave the IO limit to the recording.
     $recording = function_exists('any_channel_recording') && any_channel_recording();
     $speed = CONVERT_SPEED > 0 ? 2 * (float)CONVERT_SPEED : 0;

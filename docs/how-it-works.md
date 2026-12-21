@@ -68,10 +68,21 @@ The recording's line on the dashboard says how many holes were filled and how mu
 ## Conversion
 
 - **Method:** ffmpeg's concat demuxer joins the parts end to end with `-c copy`: lossless, no re-encoding.
-- **Fragmented MP4:** keeps memory flat (~50 MB) however long the stream; a normal MP4 builds its index in memory until the end.
+- **Normal or fragmented MP4:** a normal MP4 plays everywhere but builds its index in memory until the end; when that would need more than `CONVERT_MEMORY_MB`, a fragmented one is made, which needs ~50 MB however long the stream.
 - **Detached:** ffmpeg runs separately from the PHP run that started it, because hosts that stop long PHP processes would otherwise take the conversion down too. Each later run only checks on it, and when it's done checks the result.
 - **Checks before deleting anything:** the MP4's duration must match the recording (≥ 90 %); only then are the `.ts` parts deleted. A shorter MP4 keeps both and raises an alert.
 - **Polite to the host:** runs at the lowest CPU/IO priority, only while nothing records (`CONVERT_WHEN_IDLE`), optionally speed-capped (`CONVERT_SPEED`), and only after a disk-space check.
+
+## The disk budget
+
+With a limit known (Settings > Recording), `load.php` keeps heavy work under 85% of it:
+- **Choosing:** a conversion reads and writes the recording once, so at 1× it uses twice the bitrate. The speed is what fits in the budget after the website's usual use (and a recording's, if one runs), between 1× and `CONVERT_SPEED`.
+- **One at a time:** conversions, clips, sound jobs and summary pictures wait for each other.
+- **Holding back:** the sampler that measures disk use for the graph looks at the jobs once a second. A job may run three seconds' worth ahead; over that it is paused (SIGSTOP) until it is back within its share, and always gets at least 0.3 MB/s. Joining live video and single pictures are never paused. When the sampler ends, or was killed, everything it held goes on.
+
+## Quality and video formats
+
+`quality_wanted()` gives the setting that counts (streamer, dashboard default, `config.php`), `pick_variant()` the rendition from the platform's playlist. For *including 1440p and 4K* the playlist request names HEVC and AV1 as known formats; without that Twitch doesn't mention those renditions. An upright copy of the stream (dual format) is never taken. The recording remembers its rendition and format: a new playlist address takes the same one again, and if the stream itself changes format the rest goes into a new folder, because two formats can't go into one MP4.
 
 ## Files
 
@@ -81,8 +92,12 @@ server/
   moments.php                YouTube moments scanner (used by record.php and the dashboard)
   scan.php                   PC scan: prepares the sound, holds uploads, writes subtitles
   summary.php                AI summary: pictures, sends to Claude (Message Batches), fetches the result
+  load.php                   recording settings of the dashboard, the disk budget
+  clips.php                  live Twitch clips, thumbnails for Shorts
+  asks.php                   questions over all recordings
   platforms.php, streamdata.php, archive.php, gaps.php, ai.php   see "The pieces"
   summary_settings.json      AI summary settings (the dashboard edits them)
+  recording_settings.json    quality, disk limit, start alert (the dashboard edits them)
   channels.json              streamer list (the dashboard edits it)
   moments.json               YouTube moments rules (the dashboard edits them)
   speech-lib/<version>/      pinned copy of the PC scan's speech library + manifest.json (checksums)
@@ -90,7 +105,7 @@ server/
     .notifications.json      alerts
     .io_history.json         IO graph data (24 h, per minute)
     .convert_queue.json, .upload_queue.json, .system.log, .settings.json
-    .digests/                weekly digests
+    .digests/                weekly digests; .asks.json: questions over all recordings
     <streamer>/
       recorder.log (+ recorder.log.1 after rotation), state.json
       2026-11-17_150000_<streamid>/
@@ -102,7 +117,7 @@ server/
         ai_summary.md, ai_summary.json   AI summary and its state/cost (ai_frames/ while it's made)
         viewers.txt          viewer count per minute; emotes.json: emote pictures seen in chat
         bookmarks.json       your bookmarks
-        ai_extras.json, thumbnail.jpg, clips.json, clips/, ai_ask.json, checkins.json   AI extras
+        ai_extras.json, thumbnail.jpg, clips.json, clips/, ai_ask.json, checkins.json, live_clips.json   AI extras
         transcript.json      what was said, with times and translation (PC scan)
         subtitles.vtt, subtitles.<lang>.vtt, chat_translation.<lang>.json
         audio/partNNN.ogg    sound pieces for a running PC scan (deleted when done)

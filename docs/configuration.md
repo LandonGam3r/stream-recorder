@@ -10,7 +10,7 @@ Copy `server/config.example.php`.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `QUALITY` | `'best'` | `best` (source) or a rendition like `1080p60`, `720p60`, `720p30`, `480p30`, `360p30`, `160p30`, `audio_only`. Falls back to `best` if a channel doesn't offer it. |
+| `QUALITY` | `'best'` | **Choose this on the dashboard from 2.4** (Settings > Recording, and per streamer); this line is used until you do, and stops working in version 3. `best` (source) or a rendition like `1080p60`, `720p60`, `720p30`, `480p30`, `360p30`, `160p30`, `audio_only`. Falls back to `best` if a channel doesn't offer it. |
 | `RECORD_CHAT` | `true` | Also record chat. |
 | `TIMEZONE` | `''` | Time zone for logs, folder names and chat times, e.g. `'Europe/Amsterdam'`. `''` = the server's. |
 | `MIN_RUNTIME` | `50` | Seconds a run records before it hands over to the next run. |
@@ -22,7 +22,7 @@ Copy `server/config.example.php`.
 | `FFMPEG_PATH` | `''` | Path to ffmpeg. `''` = the system's, or `bin/ffmpeg` next to `record.php`. |
 | `DELETE_TS_AFTER_CONVERT` | `true` | Delete the `.ts` parts after a successful, length-checked conversion. |
 | `CONVERT_WHEN_IDLE` | `true` | Start conversions and YouTube uploads only while nothing records. |
-| `CONVERT_SPEED` | `0` | Conversion speed cap as a multiple of real time (`0` = no cap). `4` suits a ~7 MB/s host IO limit. |
+| `CONVERT_SPEED` | `0` | Conversion speed cap as a multiple of real time (`0` = no cap). With a [disk budget](dashboard.md#settings-recording) the speed is chosen per recording, and this is the highest it may be. `4` suits a ~7 MB/s host IO limit. |
 | `CONVERT_ATTEMPTS` | `3` | Retries for a conversion that fails or is stopped. |
 | `CONVERT_FRAGMENTED` | `'auto'` | MP4 type. `'auto'` (and `true`): a normal MP4, which plays in every player, when ffmpeg's estimated memory fits `CONVERT_MEMORY_MB`; else fragmented (flat ~50 MB, but desktop players open it slowly and show a wrong length). `false`: always normal. `'always'`: always fragmented (the behaviour before 2.3.3). |
 | `CONVERT_MEMORY_MB` | `1000` | The most memory a conversion may use. A normal MP4 needs about 30 MB per half hour at 60 fps (~570 MB for 8.5 h). About a third of your host's memory limit (cPanel → Resource Usage → Physical Memory Usage). |
@@ -55,7 +55,7 @@ Copy `dashboard/config.example.php` (next to `index.php`).
 |---|---|---|
 | `RECORDER_DIR` | `''` | The folder with `record.php`. `''` = automatic: the `RECORDER_DIR` environment variable, `../server`, or `twitch-recorder` / `stream-recorder` two levels up. |
 | `COOKIE_DAYS` | `180` | How long a browser stays logged in. |
-| `IO_LIMIT_MB` | `0` | Your host's IO limit in MB/s, drawn in the IO graph (`0` = no line). |
+| `IO_LIMIT_MB` | `0` | Your host's IO limit in MB/s, drawn in the IO graph (`0` = no line). From 2.4 also the recorder's [disk budget](dashboard.md#settings-recording), unless you fill in a limit on the dashboard. |
 | `DOWNLOAD_LIMIT_MB` | `'auto'` | Speed cap when the player downloads a recording to your PC. `'auto'` = 80% of `IO_LIMIT_MB` (no cap when that's 0), `0` = no cap, or a number. |
 | `MAX_FAILS` | `10` | Wrong keys per visitor per hour before that visitor is blocked for the hour. |
 | `FORCE_HTTPS` | `'auto'` | Redirect to HTTPS and send HSTS. `'auto'` = for real domain names, not for localhost, IP addresses or local names. `true`/`false` = always/never. |

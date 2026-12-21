@@ -53,3 +53,18 @@ Priority: **M** must, **S** should, **C** could.
 | UR-5 | Recordings never change format; text, chat and video from older versions keep working. | Upgrade test opens an old recording in the text view and player. |
 | UR-6 | Runtime versions are dropped deliberately and announced one release ahead (see the support matrix in [MAINTENANCE.md](MAINTENANCE.md)). | Release notes. |
 | UR-7 | The dashboard tells the user when a newer release exists, without sending anything about them. | Update notice. |
+
+## 2.4 (December 2026)
+
+| Id | The recorder must | Accepted when |
+|---|---|---|
+| F-24.1 | let the user choose the quality per streamer, and a general default, on the dashboard; "best, including 1440p and 4K" asks Twitch for the newer formats (HEVC, AV1) | a recording keeps one video format from start to end; gap repair never mixes formats; the player says so when a browser can't play one |
+| F-24.2 | answer questions over all recordings, and keep a question that has no answer yet and ask it again about every new stream | an alert with a link to the moment when the answer changes; questions can be limited to a streamer, paused and deleted; one request per new stream, however many questions are saved |
+| F-24.3 | tell that a recording has started | one alert per stream, also when the recording continues in a new folder; can be switched off |
+| F-24.4 | keep all heavy work together under the host's disk limit | with a limit set: one heavy job at a time, its speed follows from what recordings and the website leave over, and a job that goes over it is held back within seconds; without a limit: as before |
+| F-24.5 | show clips of all kinds on one page per streamer, and make Twitch clips during the stream | off by default, per streamer, with a maximum per stream; needs the user's own Twitch app and approval; the token is stored encrypted |
+| F-24.6 | give a Short its own title and thumbnail | the title can be changed before uploading; the thumbnail is set after YouTube has processed the Short |
+| F-24.7 | list every hit of a moment rule | no limit of 50 per rule on the dashboard; the YouTube description stays short |
+| F-24.8 | work with one hand on a phone | one header row, a floating bar for the pages, buttons of at least 44 px, nothing wider than the screen |
+
+Update needs: new settings are optional values in the existing files (no migration, data format stays 2). A 2.3 recorder ignores them, so going back needs nothing.

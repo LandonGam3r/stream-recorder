@@ -119,6 +119,34 @@ try {
         $check($c === 400, "name lookup: '$n' refused");
     }
 
+    // ---- 2.4: quality, recording settings, live clips, questions over all recordings
+    foreach ([['quality', '4k; rm'], ['live_clips', ['on' => true, 'max' => 5, 'words' => ['<b>', 'clip it']]], ['auto_shorts', ['count' => 2, 'upload' => '../x']]] as [$k, $v]) {
+        [$c] = $act('/?streamers=1', ['op' => 'set', 'channel' => 'somestreamer', $k => $v]);
+        $check($c === ($k === 'live_clips' ? 200 : 409), "streamer setting $k: checked (got $c)");
+    }
+    [$c] = $act('/?streamers=1', ['op' => 'set', 'channel' => 'somestreamer', 'quality' => 'max']);
+    $check($c === 200 && (json_decode((string)file_get_contents("$rec/channels.json"), true)['somestreamer']['quality'] ?? '') === 'max', 'quality per streamer is saved');
+    foreach ([[['quality' => '../x'], 400], [['io_limit' => 'abc'], 400], [['io_limit' => 6.9, 'budget' => true], 200]] as [$in, $want]) { [$c] = $act('/?recsettings=1', $in); $check($c === $want, 'recording settings: ' . json_encode($in) . " gives $want (got $c)"); }
+    foreach (['asks', 'recsettings', 'twitchclips'] as $u) { [$c] = req($port, 'POST', "/?$u=1", ['Content-Type: application/json'], '{"op":"add"}', $cookie); $check($c === 403, "$u: needs the action token"); }
+    [$c] = $act('/?asks=1', ['op' => 'add', 'q' => 'Has it happened?']);
+    $check($c === 409, 'a question without an API key: refused with the reason');
+    file_put_contents("$rec/secret/anthropic.enc", 'x');
+    [$c] = $act('/?asks=1', ['op' => 'add', 'q' => 'Has it happened?', 'channel' => '../x']);
+    $check($c === 400, 'a question about an odd streamer: refused');
+    [$c] = $act('/?asks=1', ['op' => 'add', 'q' => '<img src=x> happened?']);
+    $check($c === 200, 'a question over all recordings');
+    [$c] = $act('/?twitchclips=1', ['op' => 'connect', 'client_id' => 'http://evil.example/']);
+    $check($c === 400, 'an odd Client ID: refused');
+    [$c] = $act('/?aiextra=1', $rec1 + ['op' => 'clip', 'index' => 0, 'kind' => 'short', 'upload' => '', 'title' => 'Mine']);
+    $check($c === 200 && strpos((string)file_get_contents("$d/clips.json"), '"title":"Mine"') !== false, 'a Short with its own title');
+    [$c] = $act('/?aiextra=1', $rec1 + ['op' => 'clip', 'live' => '../../x', 'kind' => 'short', 'upload' => '']);
+    $check($c === 400, 'an odd live clip: refused');
+    [$c] = $act('/?aiextra=1', $rec1 + ['op' => 'clip_now']);
+    $check($c === 409, 'Clip now on a stream that has ended: refused');
+    [$c, , $b] = req($port, 'GET', '/?api=1', [], null, $cookie);
+    $j = json_decode($b, true);
+    $check($c === 200 && ($j['recording']['limit'] ?? 0) === 6.9 && is_array($j['asks']['items'] ?? null) && ($j['twitch_clips']['connected'] ?? null) === false, 'the dashboard gets its 2.4 data');
+
     // ---- pages that show outside text keep it as text
     [$c, , $b] = req($port, 'GET', '/?ch=somestreamer&text=2026-11-27_200000_1', [], null, $cookie);
     $check($c === 200 && strpos($b, '<img src=x') === false && strpos($b, '\u003Cimg src=x') !== false, 'text view: the title is data, not HTML');

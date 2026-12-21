@@ -17,10 +17,10 @@ Since 2.1 the dashboard has pages, in the menu at the top:
 |---|---|
 | **Home** | A greeting with what's going on, the tiles, big buttons (*Streamers & recordings*, *Add a streamer*, *Search everything*), who is live now (only while someone is), the [weekly digest](#ai-summaries) for a week after it's written, the newest alerts next to the Disk IO graph. |
 | **Streamers** | A card per streamer with their picture, platform, number of recordings and status. Filter by *Live*, *On*, *Off* or platform; add a streamer at the top. Click a card to open the streamer's page. |
-| **Streamer page** | The streamer's banner and picture, the on/off switch, and three tabs: **Recordings** (with a preview picture of each), **Settings** (YouTube account, Twitch login, PC scan, storage, face cam for Shorts, remove) and **Log**. Less common actions of a recording are under its **⋯** button. |
-| **Search** | [Search all recordings](#search). |
+| **Streamer page** | The streamer's banner and picture, the on/off switch, and four tabs: **Recordings** (with a preview picture of each), [**Clips**](clips.md) (from 2.4), **Settings** (quality, YouTube account, Twitch login, PC scan, storage, remove) and **Log**. Less common actions of a recording are under its **⋯** button. |
+| **Search** | [Ask Claude about every stream](#ask-about-every-stream), and [search all recordings](#search). |
 | **Status** | Whether each part works right now, and the last 60 days ([below](#status)). |
-| **Settings** | **AI** (Claude), **YouTube** (accounts and moments rules), **Setup check** and **Account** (log out, log out everywhere, the dashboard key). |
+| **Settings** | **Recording** ([quality and disk budget](#settings-recording)), **AI** (Claude), **YouTube** (accounts and moments rules), **Twitch clips** ([connecting](clips.md#connecting-twitch-once)), **Setup check** and **Account** (log out, log out everywhere, the dashboard key). |
 
 Each page has its own address (`#streamers`, `#s/name/settings`, `#status` …), so the browser's back button and bookmarks work. Streamer pictures and banners are fetched from Twitch, Kick or YouTube once a day.
 
@@ -30,6 +30,10 @@ Each page has its own address (`#streamers`, `#s/name/settings`, `#status` …),
 - **New alert** (from 2.3, on every page): when an alert comes in, a yellow part joins the status pill. It says *New alert* (or *3 new alerts*), then widens and scrolls the alert's text once, and folds away. Click it for the alerts. Each alert is announced once per browser; alerts that were already there when you first open the dashboard aren't.
 - **Guides** opens these guides inside the dashboard: pick one at the top; links between them work. They're fetched from GitHub for your version and kept on the server for a day (no internet from the server: read them on GitHub).
 - **Log out** asks first, so a stray click doesn't end your login.
+
+**On a phone** (from 2.4) the header is one short row and the pages are in a floating bar at the bottom: Home, Streamers, Alerts (a yellow dot means new ones), ⋯ for Status, Settings, Guides and Log out, and Search. The bar steps aside while you scroll down and comes back when you scroll up. The thin line above it is a running conversion or upload. The player shows the picture, its controls and the chat below each other; turn the phone, or go full screen, for a larger picture.
+
+![On a phone](images/phone.png)
 
 **Footer:** links to Setup check, Guides and Status, the version and when the page was last updated; on the right the copyright line and the ↑ button that brings you back to the top.
 
@@ -58,20 +62,29 @@ One row that adapts to what's going on:
 ![IO graph](images/io-graph.png)
 
 - **What it shows:** how much the account's processes read and write per second, split into recording, converting and other (your website, other tools), over 1 h, 6 h or 24 h.
-- **The dashed line** is your host's limit (`IO_LIMIT_MB` in the dashboard config).
+- **The dashed line** is your host's limit (Settings > Recording, or `IO_LIMIT_MB` in the dashboard config).
 - **Details:** hover for exact numbers, or switch to *Table*.
 - **Accuracy:** measured every 5 seconds from Linux's per-process disk counters. Very short processes (single web requests) can be missed, so your host's own statistics may show a little more.
 
 ## Alerts
 
 Everything worth knowing, newest first, with the full text under *Details*:
-- a stream ended, with its summary;
+- a recording started (from 2.4; switch it off in Settings > Recording) or a stream ended, with its summary;
+- a [saved question](#ask-about-every-stream) was answered, or a [Twitch clip](clips.md#live-clips-on-twitch) was made: the alert leads straight to the moment or the clip;
 - Twitch token problems;
 - conversion or upload problems, and successful uploads with a link;
 - low disk space;
 - a streamer name that doesn't exist.
 
 There is no email: the dashboard is the place to look. New alerts stand out on Home and on this page: the card gets a purple edge and a count, new rows are tinted and bold, and the rest is dimmed until you press **Mark as read** (remembered per browser). The weekly digest's alert names the week and its headline, and **Read the digest** opens it.
+
+## Ask about every stream
+
+On the Search page, **Ask Claude about every stream** answers a question from all your recordings, or one streamer's: "When did she first beat the last boss?". Claude names words to look for, the recorder searches the chat, spoken words, summaries and titles for them, and Claude answers from what it found. Each moment in the answer is a link. It takes a minute or two and costs about a cent or less with Haiku; it needs an API key (Settings > AI).
+
+![Ask Claude about every stream](images/ask-all.png)
+
+**Not found? Look in every new stream.** The question then stays on the list. After each new stream, when its summary is ready, Claude checks that stream for it. When the answer is there, you get an alert that leads to the moment, and the question stops looking; **Keep looking** starts it again. All saved questions go into one request per stream, so ten cost hardly more than one. At most 20 questions look at the same time.
 
 ## Search
 
@@ -87,6 +100,7 @@ There is no email: the dashboard is the place to look. New alerts stand out on H
 - **Switch on/off:** the switch in front of each name.
   - **Switching off a live streamer** asks first; the recording so far is kept and handled like any finished recording (chat sync, MP4, upload, alert).
   - **Switching on during a stream** starts recording within a minute.
+- **Quality** (from 2.4): *Default* follows Settings > Recording. *Best, including 1440p and 4K* asks Twitch for the newer video formats, the only way it hands out more than 1080p. See [below](#settings-recording). A change counts from the next stream on.
 - **Upload to YouTube:** choose an account, or no upload ([youtube.md](youtube.md)).
 - **Your Twitch login:**
   - *Auto*: use your token only on channels where your account is ad-free.
@@ -112,9 +126,22 @@ A Short can be made two ways (the list next to **Make Short**):
 - **face cam + game:** the streamer's face cam on top (1080×720) and the middle of the game below it (1080×1200);
 - **middle of the picture:** a 9:16 slice from the middle, as before.
 
-The first time you make a face-cam Short of a streamer, the server takes one picture of the recording and asks Claude where the face cam is (a fraction of a cent). The streamer's page, tab **Settings**, shows that picture with the box. If it's off, drag on the picture to draw it yourself and click **Save this box**; **Find again with Claude** looks at the newest recording; **No face cam** makes Shorts of that streamer use the middle of the picture. Without a Claude key, draw the box yourself (press *Find* once to get the picture). The box is stored in `recordings/<streamer>/.facecam.json`.
+The first time you make a face-cam Short of a streamer, the server takes one picture of the recording and asks Claude where the face cam is (a fraction of a cent). The streamer's page, tab **Clips**, shows that picture with the box. If it's off, drag on the picture to draw it yourself and click **Save this box**; **Find again with Claude** looks at the newest recording; **No face cam** makes Shorts of that streamer use the middle of the picture. Without a Claude key, draw the box yourself (press *Find* once to get the picture). The box is stored in `recordings/<streamer>/.facecam.json`.
 
 Badges: **Recording**, **Waiting for stream** (on, streamer offline), **Not found** (check the spelling), **Off**, **Stopping…** (switched off, last recording being wrapped up).
+
+## Settings: Recording
+
+![Recording settings](images/recording.png)
+
+**Quality** for every streamer (each can have its own):
+- **Best, including 1440p and 4K:** Twitch sends more than 1080p only as HEVC (H.265). The recording then is HEVC too. Chrome and Edge play that when the computer's graphics card can; Firefox often can't. The player says so when it can't, and VLC and MPC-HC always play it. A stream without 1440p is recorded in its best quality as usual. [Gap repair](how-it-works.md#gap-repair) leaves holes in an HEVC recording as they are, because pieces of another format can't go into the same MP4.
+- **Best that plays everywhere:** up to 1080p on Twitch, in H.264. The default.
+- **Up to 720p** or **480p:** smaller files.
+
+A recording keeps the quality it started with.
+
+**Disk budget:** many shared hosts limit how much an account may read and write per second. Fill in your host's limit (cPanel > Resource Usage > I/O Usage) and conversions, clips, sound for scans, pictures and uploads together stay under 85% of it. One heavy job runs at a time, a conversion's speed follows from the recording's bitrate, and a job is held back for a moment when a recording or the website needs the room. The bar shows what is used now. Without a limit everything works as before.
 
 ## Recordings
 
@@ -183,7 +210,7 @@ The **AI summaries** card holds the API key for Claude, the model, and whether e
 - **Live check-ins** on the streamer's card while they're live: *only while the dashboard is open* (default), *always* or *off*. "Open" means a dashboard page asked for news in the last 10 minutes.
 - **Weekly digest**: every Monday, last week's streams in one overview. *Write last week's now* and *This week so far* ask for one by hand; the line next to the buttons says when Claude is writing it and what came of it (for example *no recorded streams in that week*). The digests are the week buttons in the same place. From 2.3 the newest one is also on Home for a week: its headline, the first lines and which streamers it covers, with **Read the digest**.
 
-Under a summary, **Clips Claude picked** lists the best moments: *Cut clip* makes an MP4 of it on the server, *Make Short* a vertical version for YouTube Shorts (with the streamer's [face cam](#face-cam-for-shorts) on top, or the middle of the picture), and either can be uploaded to a YouTube account. Step-by-step setup, costs and the free alternative are in [docs/ai-summary.md](ai-summary.md).
+The moments Claude picked as clips are on the streamer's [Clips tab](clips.md). Step-by-step setup, costs and the free alternative are in [docs/ai-summary.md](ai-summary.md).
 
 ## YouTube moments
 
@@ -205,6 +232,7 @@ Rules that look for specific moments in a recording and tag its YouTube upload:
   - the title becomes `Streamer - Title (date) | Label | …`; the stream title is shortened if needed to stay within YouTube's 100 characters;
   - the description gets a *Moments* list with a timestamp per moment (clickable on YouTube).
 - **When the scan runs:** right after the stream ends and again just before the upload, so rules you add later still apply to recordings waiting for upload. The PC uploader uses the last scan result.
-- **Test first:** *Test on this recording* runs the current rules on any recording and shows the title and description it would get.
+- **Every hit or one per minute** (from 2.4): a rule normally counts at most once per minute, so thirty times "GG" is one moment. Click *one per minute* behind a rule to list every hit. There's no limit of 50 per rule anymore; only the YouTube description stays short (60 lines, at most 20 per label when there are more).
+- **Test first:** *Test on this recording* runs the current rules on any recording and shows the title and description it would get. **Show these in the recording** also puts them in the Moments list of that (older) recording.
 
 The scan works on chat, stream info and, after a [PC scan](pc-scan.md), what the streamer said. It doesn't look at the picture.

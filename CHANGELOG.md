@@ -2,6 +2,29 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.4.0] - 2026-12-22
+
+### Added
+- **Quality per streamer, up to 1440p and 4K.** Choose it on the streamer's Settings tab, with a default in Settings > Recording. *Best, including 1440p and 4K* asks Twitch for its newer formats (HEVC), the only way it gives more than 1080p. The player tells you when a browser can't show such a recording.
+- **Clips tab** on every streamer's page: Claude's picks, live clips, and what was cut and uploaded, in one place ([docs/clips.md](docs/clips.md)).
+- **Live clips on Twitch** (off by default, per streamer): a chat burst, your words, a raid, gift subs, a big cheer or a viewer jump can become a clip while the stream is live, plus a **Clip now** button. Claude looks at the chat and a fresh picture first and writes the title; after the stream the summary says which ones are worth keeping. Needs your own free Twitch app and one approval.
+- **Shorts with their own title and thumbnail.** Rename a clip before making or uploading it. Claude picks the best picture from the Short and the title goes on it; it is set on YouTube once the video has been processed.
+- **Automatic Shorts:** the best 1 to 5 clips after every stream, uploaded if you like.
+- **Ask Claude about every stream,** on the Search page, with links to the moments. A question without an answer can look in every new stream; an alert leads to the moment when it finds one.
+- **Alert when a recording starts** (can be switched off). Alerts about a moment, a clip or a streamer now lead there.
+- **Disk budget:** with your host's limit filled in, all heavy work together stays under 85% of it. One job at a time, a conversion speed that fits the recording, and jobs that step back within seconds when a recording or the website needs the room.
+- **Phones:** one short header row and a floating bar with the pages that hides while you scroll down, larger buttons, settings that fit, and a player that puts picture, controls and chat below each other (the chat used to cover the picture).
+- PHP 8.6 is supported and tested.
+
+### Changed
+- **Moments:** no more limit of 50 hits per rule. A rule can list every hit instead of one per minute, and *Show these in the recording* refreshes the moments of an older recording. The YouTube description stays short.
+- The face cam box moved from the Settings tab to the Clips tab.
+- `QUALITY` in `config.php` counts until you choose a quality on the dashboard. It stops working in version 3.
+- Without an `IO_LIMIT_MB` or a limit on the dashboard, nothing changes in how fast jobs run. With one, conversions of streams with a high bitrate can take longer than before, on purpose.
+
+### Fixed
+- **Clips: the face cam and upload choices jumped back, and the button didn't react.** The page rebuilt the row every 10 seconds and at the moment you clicked. Choices are now remembered and nothing is rebuilt under a press, anywhere on the dashboard.
+
 ## [2.3.5] - 2026-12-21
 
 ### Fixed

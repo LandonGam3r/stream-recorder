@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.3.5'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.4.0'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -99,6 +99,7 @@ if (!function_exists('curl_init')) {
 
 const CHANNELS_FILE = __DIR__ . '/channels.json'; // the streamer list, edited from the dashboard
 const MOMENTS_FILE  = __DIR__ . '/moments.json';  // YouTube "moments" rules, edited from the dashboard
+require_once __DIR__ . '/load.php';      // recording settings of the dashboard, and one disk budget for all heavy jobs
 require_once __DIR__ . '/platforms.php'; // Twitch, Kick, YouTube Live: streamer keys and live checks
 require_once __DIR__ . '/archive.php';   // text archive (delete footage, keep text) and storage rules
 require_once __DIR__ . '/streamdata.php'; // viewer counts, emotes, bookmarks, search
@@ -107,6 +108,8 @@ if (is_file(__DIR__ . '/moments.php')) require_once __DIR__ . '/moments.php';
 if (is_file(__DIR__ . '/scan.php')) require_once __DIR__ . '/scan.php';     // PC scan (subtitles, translation, spoken moments)
 if (is_file(__DIR__ . '/summary.php')) require_once __DIR__ . '/summary.php'; // AI summary of a stream
 if (is_file(__DIR__ . '/summary.php') && is_file(__DIR__ . '/ai.php')) require_once __DIR__ . '/ai.php'; // chapters, thumbnails, clips, ask, check-ins, digest
+if (function_exists('ai_message') && is_file(__DIR__ . '/clips.php')) require_once __DIR__ . '/clips.php'; // live Twitch clips, thumbnails for Shorts
+if (function_exists('ai_message') && is_file(__DIR__ . '/asks.php')) require_once __DIR__ . '/asks.php';   // questions over all recordings
 if (is_file(__DIR__ . '/home.php')) require_once __DIR__ . '/home.php';   // status page, streamer pictures, recording previews
 if (is_file(__DIR__ . '/migrate.php')) require_once __DIR__ . '/migrate.php';   // data format version and migrations
 const IO_SAMPLE_INTERVAL = 5; // seconds between IO measurements for the dashboard graph
@@ -199,6 +202,15 @@ if ($arg1 === '--ai') {
     if (function_exists('ai_worker')) ai_worker();
     exit(0);
 }
+if ($arg1 === '--live-clip') {
+    $P = platform_parse((string)($argvList[2] ?? ''));
+    if (!$P || !function_exists('live_clip_job') || !preg_match('/^[a-f0-9]{8}$/', (string)($argvList[3] ?? ''))) exit(1);
+    $GLOBALS['channel'] = $P['key'];
+    $GLOBALS['logFile'] = RECORDINGS_DIR . "/{$P['key']}/recorder.log";
+    $GLOBALS['stateFile'] = RECORDINGS_DIR . "/{$P['key']}/state.json";
+    live_clip_job($P['key'], (string)$argvList[3]);
+    exit(0);
+}
 if ($arg1 === '') {
     run_manager();
     exit(0);
@@ -235,7 +247,7 @@ if (channel_settings($channel) === null) {
     logmsg('Added to the dashboard\'s streamer list (from a cron line) - switched on');
 }
 
-$lock        = fopen($chanDir . '/.lock', 'c');
+$lock        = fopen($chanDir . '/.lock', 'ce');   // e: background jobs started by this run don't inherit (and hold) it
 // Switched off on the dashboard and another run is recording: that one stops by itself.
 if (!channel_enabled($channel) && !flock($lock, LOCK_EX | LOCK_NB)) {
     exit(0);
@@ -246,6 +258,13 @@ $playlistUrl = null;
 $qualityName = '';
 $chat        = null;
 $chatBuffer  = [];
+// A stream that is being recorded keeps its quality and format (changing the setting counts from the next stream on).
+$st0 = load_state();
+if (!empty($st0['stream_id'])) {
+    $GLOBALS['recordQuality'] = (string)($st0['want_quality'] ?? QUALITY);
+    $GLOBALS['recordPrefer'] = ($st0['want_quality'] ?? '') === 'max' ? (string)($st0['quality'] ?? '') : '';
+    $GLOBALS['recordCodec'] = (string)($st0['codec'] ?? '');
+}
 
 // ---------------------------------------------------------------- relay
 if (!flock($lock, LOCK_EX | LOCK_NB)) {
@@ -394,10 +413,24 @@ if (!$stream) {
 }
 
 unset($state['offline_checks']);
-if (($state['stream_id'] ?? null) !== $stream['id']) {
+$sameStream = ($state['stream_id'] ?? null) === $stream['id'];
+if ($sameStream) {
+    if (!$playlistUrl) $playlistUrl = get_media_playlist_url($channel, $qualityName);
+    // Another video format than this recording has (a 1440p HEVC stream that went on in H.264, say): the two can't go into
+    // one MP4, so this recording ends here and the rest goes into a new folder.
+    if ($playlistUrl && !empty($state['codec']) && ($GLOBALS['hlsCodec'] ?? $state['codec']) !== $state['codec']) {
+        logmsg("The stream's video format changed ({$state['codec']} -> {$GLOBALS['hlsCodec']}) - going on in a new recording");
+        $sameStream = false;
+    }
+} else {
+    if (!empty($GLOBALS['recordQuality'])) $playlistUrl = null;   // chosen for the previous stream
+    $GLOBALS['recordQuality'] = $GLOBALS['recordPrefer'] = $GLOBALS['recordCodec'] = null;
+}
+if (!$sameStream) {
     if (!empty($state['stream_id'])) {
         finalize($state, $info['display'], $chanDir);
     }
+    $GLOBALS['recordPrefer'] = $GLOBALS['recordCodec'] = null;
     // Same stream back after a short drop? Use a new folder, never append to a finished one.
     // Named after the stream's start - or, when recording begins long after it (switched on hours into a stream), after
     // the recording's own start, so recordings of one long broadcast don't all get the same name.
@@ -426,12 +459,20 @@ if (($state['stream_id'] ?? null) !== $stream['id']) {
         'longest_run'      => 0,
         'recent_chat_ids'  => [],
         'user_id'          => $info['user_id'] ?? '',
+        'want_quality'     => quality_wanted($channel),
     ];
+    $GLOBALS['recordQuality'] = $state['want_quality'];
     logmsg(sprintf(
         'LIVE: %s - "%s" (%s). Host info: PHP %s, SAPI %s, max_execution_time=%s, memory_limit=%s, MIN/MAX_RUNTIME=%d/%d',
         $info['display'], $state['title'], $state['game'], PHP_VERSION, PHP_SAPI,
         ini_get('max_execution_time'), ini_get('memory_limit'), MIN_RUNTIME, MAX_RUNTIME
     ));
+    // Once per stream: a recording that goes on in a "_part" folder is no news.
+    if ($n === 2 && recording_settings(__DIR__)['start_alert']) {
+        alert("{$info['display']} is live: " . ($state['title'] !== '' ? $state['title'] : '(no title yet)'),
+            "{$info['display']} started streaming on {$P['label']} and is being recorded.\n\nTitle: " . ($state['title'] !== '' ? $state['title'] : '(not known yet)')
+            . "\nCategory: " . ($state['game'] !== '' ? $state['game'] : '-') . "\nLive since: " . date('H:i', $since) . "\n", 'info', '#s/' . $channel);
+    }
     if (AUTO_CONVERT) {
         logmsg('MP4 conversion: ' . (find_ffmpeg() ? 'ffmpeg found at ' . find_ffmpeg() : 'NOT available - ' . ($GLOBALS['ffmpegProblem'] ?? '?')));
     }
@@ -486,9 +527,12 @@ if (!$playlistUrl && $P['platform'] === 'youtube') {
     save_state($state);
     exit(0);
 }
+if (empty($state['codec']) && $playlistUrl) $state['codec'] = $GLOBALS['hlsCodec'] ?? 'h264';
+if (($state['want_quality'] ?? '') === 'max') { $GLOBALS['recordPrefer'] = (string)($state['quality'] ?? $qualityName); $GLOBALS['recordCodec'] = (string)($state['codec'] ?? ''); }
 if (empty($state['quality']) && $qualityName !== '') $state['quality'] = $qualityName; // gap repair takes the same quality from the VOD
 if ($state['runs'] === 1) {
-    logmsg("Recording quality: $qualityName");
+    logmsg("Recording quality: $qualityName" . (($state['codec'] ?? 'h264') !== 'h264' ? ' (' . strtoupper($state['codec']) . ')'
+        : ($state['want_quality'] === 'max' ? ' - the best offered; this stream has no 1440p or 4K' : '')));
     logmsg($GLOBALS['adStatus'] ?? 'Viewer: unknown');
 }
 
@@ -509,6 +553,16 @@ $chatSupported = true; // Twitch (IRC), Kick (Pusher), YouTube (polled)
 if (RECORD_CHAT && !$chat && $chatSupported) {
     $chat = chat_connect($channel);
 }
+// Live Twitch clips (off unless switched on for this streamer).
+$liveSet = $P['platform'] === 'twitch' && function_exists('live_clip_settings') && !is_file("$recDir/.live_clips_off") ? live_clip_settings(channel_settings($channel)['live_clips'] ?? null) : null;
+$state['live'] = $state['live'] ?? [];
+$liveFeed = function (array $msgs) use (&$state, $liveSet, $channel, $recDir): void {
+    if (!$liveSet || !$msgs) return;
+    $seen = array_flip($state['recent_chat_ids'] ?? []);
+    $msgs = array_values(array_filter($msgs, function ($m) use ($seen) { return !isset($seen[$m['id']]); }));
+    $hit = live_feed($state['live'], $msgs, $liveSet, time(), (int)($state['recording_since'] ?? time()));
+    if ($hit) live_clip_start($channel, $recDir, $hit, (float)$state['seconds'], $liveSet);
+};
 $lastChatTry = time();
 if ($chatBuffer) {
     $state['chat_lines'] += write_chat($chatFile, $chatBuffer, $state);
@@ -568,6 +622,7 @@ while (true) {
                     logmsg('Playlist is gone - stream probably ended');
                     break;
                 }
+                if (!empty($state['codec']) && ($GLOBALS['hlsCodec'] ?? $state['codec']) !== $state['codec']) { $exitReason = 'video format changed'; break; }  // the next run starts a new recording
                 $fails = 0;
                 $newPart = true; // new session
             }
@@ -798,6 +853,13 @@ while (true) {
                 $vi = is_array($chk) && !empty($chk['stream']) ? ($chk['stream']['viewers'] ?? null) : null;
             }
             if ($vi !== null && !empty($state['video_start'])) viewers_append($recDir, (float)$state['seconds'], (int)$vi);
+            if ($vi !== null && $liveSet && ($hit = live_viewers($state['live'], (int)$vi, $liveSet, time()))) live_clip_start($channel, $recDir, $hit, (float)$state['seconds'], $liveSet);
+        }
+
+        // "Clip now" on the dashboard.
+        if ($P['platform'] === 'twitch' && is_file("$recDir/.clip_now")) {
+            @unlink("$recDir/.clip_now");
+            if (function_exists('live_clip_start')) live_clip_start($channel, $recDir, ['kind' => 'button', 'why' => '', 'from' => time() - 35], (float)$state['seconds'], $liveSet ?? ['max' => 5]);
         }
 
         $state['heartbeat'] = time();
@@ -809,6 +871,7 @@ while (true) {
         $new = [];
         chat_collect($chat, $new, $wait);
         if ($new && empty($state['capped'])) {
+            $liveFeed($new);
             $state['chat_lines'] += write_chat($chatFile, $new, $state);
         }
     } else {
@@ -1210,8 +1273,10 @@ function get_media_playlist_url(string $login, string &$chosen = '', bool $fresh
     $cacheFile = dirname($GLOBALS['stateFile']) . '/.playlist.json';
     if (!$fresh) {
         $c = json_decode((string)@file_get_contents($cacheFile), true) ?: [];
-        if (!empty($c['url']) && ($c['expires'] ?? 0) > time() + 120 && ($c['auth'] ?? null) === want_twitch_auth()) {
+        if (!empty($c['url']) && ($c['expires'] ?? 0) > time() + 120 && ($c['auth'] ?? null) === want_twitch_auth() && ($c['want'] ?? 'best') === quality_wanted($login)) {
             $chosen = $c['quality'] ?? '';
+            $GLOBALS['hlsCodec'] = $c['codec'] ?? 'h264';
+            $GLOBALS['hlsAudio'] = $c['audio'] ?? null;
             $GLOBALS['adStatus'] = $c['adStatus'] ?? null;
             return $c['url'];
         }
@@ -1266,7 +1331,7 @@ function get_media_playlist_url(string $login, string &$chosen = '', bool $fresh
         'playlist_include_framerate' => 'true',
         'player'                     => 'twitchweb',
         'p'                          => random_int(100000, 999999),
-    ]);
+    ] + (quality_wanted($login) === 'max' ? ['supported_codecs' => 'av1,h265,h264'] : [])); // 1440p and 4K only come as HEVC (or AV1)
     $code = 0;
     $masterUrl = twitch_url("https://usher.ttvnw.net/api/channel/hls/$login.m3u8?$q");
     $master = http_get($masterUrl, 10, $code);
@@ -1275,7 +1340,7 @@ function get_media_playlist_url(string $login, string &$chosen = '', bool $fresh
     if ($url) $url = hls_abs_url($url, $masterUrl);   // Twitch gives full addresses; a relative one would be from its playlist folder
     if ($url) {
         file_put_contents($cacheFile, json_encode([
-            'url' => $url, 'quality' => $chosen, 'adStatus' => $GLOBALS['adStatus'], 'auth' => want_twitch_auth(),
+            'url' => $url, 'quality' => $chosen, 'want' => quality_wanted($login), 'codec' => $GLOBALS['hlsCodec'] ?? 'h264', 'audio' => $GLOBALS['hlsAudio'] ?? null, 'adStatus' => $GLOBALS['adStatus'], 'auth' => want_twitch_auth(),
             // Unknown lifetime: reuse for 10 minutes at most.
             'expires' => $expires > time() ? $expires : time() + 600,
         ]));
@@ -1284,8 +1349,39 @@ function get_media_playlist_url(string $login, string &$chosen = '', bool $fresh
     return $url;
 }
 
-function pick_variant(string $m3u8, string &$chosen = ''): ?string
+/**
+ * The quality to record a streamer in: the streamer's own setting, else the dashboard's default, else QUALITY.
+ * 'max' = the best there is, also in the newer formats (HEVC, AV1); 'best' = the best that plays everywhere;
+ * '720' / '480' = at most that many lines; anything else = that rendition by name (config.php).
+ * A recording that has begun keeps the quality it began with ($GLOBALS['recordQuality']).
+ */
+function quality_wanted(string $login): string
 {
+    if (!empty($GLOBALS['recordQuality'])) return (string)$GLOBALS['recordQuality'];
+    $q = (string)(channel_settings($login)['quality'] ?? '');
+    if (!in_array($q, QUALITY_CHOICES, true)) $q = recording_settings(__DIR__)['quality'];
+    if ($q === '') $q = (string)QUALITY;
+    // Kick and YouTube: the newer formats need more than a request (issue #3); until then the best that plays everywhere.
+    return $q === 'max' && platform_of($login) !== 'twitch' ? 'best' : $q;
+}
+
+/** 'hevc', 'av1', 'vp9' or 'h264' (also when nothing is stated) from a playlist's CODECS value. */
+function codec_name(string $codecs): string
+{
+    if (preg_match('/\b(hev1|hvc1|dvh1|dvhe)/i', $codecs)) return 'hevc';
+    if (preg_match('/\bvp0?9/i', $codecs)) return 'vp9';
+    return preg_match('/\bav01/i', $codecs) ? 'av1' : 'h264';
+}
+
+/**
+ * The video address to record from a master playlist. $want: see quality_wanted(). $prefer = the rendition a running
+ * recording has ("1440p60"): taken again when it is still offered, so a refreshed address doesn't change the format.
+ * Notes the format in $GLOBALS['hlsCodec'] and a separate sound track in $GLOBALS['hlsAudio'].
+ */
+function pick_variant(string $m3u8, string &$chosen = '', ?string $want = null, string $prefer = ''): ?string
+{
+    $want = $want ?? quality_wanted((string)($GLOBALS['channel'] ?? ''));
+    $prefer = $prefer !== '' ? $prefer : (string)($GLOBALS['recordPrefer'] ?? '');
     $lines = preg_split('/\r?\n/', trim($m3u8));
     $names = [];
     $variants = [];
@@ -1304,33 +1400,50 @@ function pick_variant(string $m3u8, string &$chosen = ''): ?string
             preg_match('/VIDEO="([^"]+)"/', $l, $v);
             $group = $v[1] ?? '';
             // Kick and YouTube may give only a resolution: name those "720p" and so on.
-            $res = preg_match('/RESOLUTION=\d+x(\d+)/', $l, $r) ? $r[1] . 'p' : '';
+            $res = preg_match('/RESOLUTION=(\d+)x(\d+)/', $l, $r) ? $r[2] . 'p' : '';
+            $name = $names[$group] ?? ($group !== '' ? $group : $res);
             $variants[] = [
-                'name'  => $names[$group] ?? ($group !== '' ? $group : $res),
+                'name'  => $name,
                 'audio' => preg_match('/AUDIO="([^"]+)"/', $l, $ag) ? ($audioUris[$ag[1]] ?? null) : null,
                 'group' => $group,
                 'bw'    => (int)($b[1] ?? 0),
                 'url'   => trim($lines[$i + 1] ?? ''),
+                'lines' => $res !== '' ? (int)$r[2] : (preg_match('/(\d{3,4})p/', $name, $h) ? (int)$h[1] : 0),
+                'tall'  => $res !== '' && (int)$r[1] < (int)$r[2],     // an upright picture (dual format streams)
+                'fps'   => preg_match('/FRAME-RATE=([\d.]+)/', $l, $f) ? (float)$f[1] : 0.0,
+                'codec' => codec_name(preg_match('/CODECS="([^"]+)"/', $l, $c) ? $c[1] : ''),
             ];
         }
     }
     if (!$variants) return null;
+    $take = function (array $v, string $note = '') use (&$chosen): string {
+        $chosen = $v['name'] . $note;
+        $GLOBALS['hlsCodec'] = $v['codec'];
+        if ($v['audio']) $GLOBALS['hlsAudio'] = $v['audio'];
+        return $v['url'];
+    };
+    if ($prefer !== '') foreach ($variants as $v) if ($v['name'] === $prefer && in_array($GLOBALS['recordCodec'] ?? $v['codec'], ['', $v['codec']], true)) return $take($v);
 
-    if (QUALITY !== 'best') {
-        foreach ($variants as $v) {
-            if ($v['group'] === QUALITY || strpos($v['name'], QUALITY) === 0) {
-                $chosen = $v['name'];
-                if ($v['audio']) $GLOBALS['hlsAudio'] = $v['audio'];
-                return $v['url'];
-            }
-        }
+    $rule = in_array($want, ['max', 'best', '720', '480'], true);
+    if (!$rule) {
+        foreach ($variants as $v) if ($v['group'] === $want || strpos($v['name'], $want) === 0) return $take($v);
     }
     $video = array_filter($variants, fn($v) => $v['group'] !== 'audio_only');
     if (!$video) $video = $variants;
-    usort($video, fn($a, $b) => $b['bw'] <=> $a['bw']);
-    $chosen = $video[0]['name'] . (QUALITY !== 'best' ? ' (wanted ' . QUALITY . ', not offered)' : '');
-    if ($video[0]['audio']) $GLOBALS['hlsAudio'] = $video[0]['audio'];
-    return $video[0]['url'];
+    $wide = array_filter($video, fn($v) => !$v['tall']);
+    if ($wide) $video = $wide;                                         // the upright copy of a dual format stream is not the stream
+    if ($want !== 'max') {                                             // the formats every browser and player knows
+        $plain = array_filter($video, fn($v) => $v['codec'] === 'h264');
+        if ($plain) $video = $plain;
+    }
+    if ($want === '720' || $want === '480') {
+        $low = array_filter($video, fn($v) => $v['lines'] > 0 && $v['lines'] <= (int)$want);
+        if ($low) $video = $low;
+        else { usort($video, fn($a, $b) => $a['lines'] <=> $b['lines'] ?: $a['bw'] <=> $b['bw']); return $take($video[0], " (nothing at {$want}p or lower offered)"); }
+    }
+    if ($want === 'max' || $want === '720' || $want === '480') usort($video, fn($a, $b) => [$b['lines'], $b['fps'], $b['bw']] <=> [$a['lines'], $a['fps'], $a['bw']]);
+    else usort($video, fn($a, $b) => $b['bw'] <=> $a['bw']);
+    return $take($video[0], $rule ? '' : " (wanted $want, not offered)");
 }
 
 /** A segment address from a playlist, made absolute against the playlist's own address. */
@@ -1760,7 +1873,7 @@ function format_chat_line(string $raw): ?array
             return null;
     }
     $ts = isset($tags['tmi-sent-ts']) ? ((int)$tags['tmi-sent-ts']) / 1000 : time();
-    return ['id' => $tags['id'] ?? md5($raw), 'ts' => $ts, 'text' => clean_text($text), 'emotes' => $emotes ?? []];
+    return ['id' => $tags['id'] ?? md5($raw), 'ts' => $ts, 'text' => clean_text($text), 'emotes' => $emotes ?? []] + (!empty($tags['bits']) ? ['bits' => (int)$tags['bits']] : []);
 }
 
 // ---------------------------------------------------------------- token storage (encrypted)
@@ -1956,7 +2069,8 @@ function token_alert_text(string $detail): string
 }
 
 /** Every notification is kept for the dashboard's alert list (newest first, last 100). */
-function record_notification(string $subject, string $body, ?string $level = null): void
+/** $link: where the dashboard's alert leads: a page of it ("#s/name") or a recording at a moment ("play:streamer/folder@seconds"). */
+function record_notification(string $subject, string $body, ?string $level = null, string $link = ''): void
 {
     $level = in_array($level, ['warning', 'success', 'info'], true) ? $level : (preg_match('/fail|stopped working|problem|shorter|reminder|not working|gave up|not enough|does not exist/i', $subject) ? 'warning'
         : (preg_match('/uploaded|works again|ready/i', $subject) ? 'success' : 'info'));
@@ -1972,7 +2086,7 @@ function record_notification(string $subject, string $body, ?string $level = nul
         'channel' => basename((string)($GLOBALS['logFile'] ?? '')) === '.system.log' ? '' : basename(dirname((string)($GLOBALS['logFile'] ?? ''))),
         'subject' => $subject,
         'body'    => function_exists('mb_strcut') ? mb_strcut($body, 0, 3000) : substr($body, 0, 3000),
-    ]);
+    ] + ($link !== '' ? ['link' => $link] : []));
     $list = array_slice($list, 0, 100);
     ftruncate($h, 0);
     rewind($h);
@@ -1983,11 +2097,11 @@ function record_notification(string $subject, string $body, ?string $level = nul
 
 /** Shows a message in the dashboard's Alerts (and the channel log). */
 /** $level: 'warning' | 'success' | 'info'; null = decided from the subject (only for subjects without titles). */
-function alert(string $subject, string $body, ?string $level = null): void
+function alert(string $subject, string $body, ?string $level = null, string $link = ''): void
 {
     $subject = clean_text(preg_replace('/^\[Recorder\]\s*/', '', $subject));
     logmsg("Alert: $subject");
-    record_notification($subject, $body, $level);
+    record_notification($subject, $body, $level, $link);
 }
 
 // ---------------------------------------------------------------- MP4 conversion
@@ -2197,6 +2311,7 @@ function process_conversions(): void
         }
 
         if (CONVERT_WHEN_IDLE && any_channel_recording()) break; // start when nothing records
+        if (load_busy() !== null) break;                         // one heavy job at a time (with a disk budget)
 
         // Enough room? The MP4 needs about as much space as the recording.
         $sources = video_sources($dir);
@@ -2384,8 +2499,8 @@ function start_conversion(string $dir, int $attempt): bool
 
     $meta = json_decode((string)@file_get_contents("$dir/meta.json"), true) ?: [];
     [$frag, $needMb] = convert_fragmented($dir, (float)($meta['recorded_seconds'] ?? 0));
-    $speed = CONVERT_SPEED > 0 && ffmpeg_has_readrate($ff) ? (float)CONVERT_SPEED : 0;
-    if (CONVERT_SPEED > 0 && !$speed) logmsg('This ffmpeg version has no speed limit option (-readrate) - converting at full speed');
+    $speed = load_conversion_speed((float)array_sum(array_map('filesize', $sources)), (float)($meta['recorded_seconds'] ?? 0));
+    if ($speed > 0 && !ffmpeg_has_readrate($ff)) { $speed = 0; logmsg('This ffmpeg version has no speed limit option (-readrate) - converting at full speed'); }
     // Lowest CPU and disk priority, so the website and recordings come first.
     $prefix = (@is_executable('/usr/bin/ionice') ? '/usr/bin/ionice -c3 ' : '')
         . (@is_executable('/usr/bin/nice') ? '/usr/bin/nice -n 19 ' : (@is_executable('/bin/nice') ? '/bin/nice -n 19 ' : ''));
@@ -2394,6 +2509,7 @@ function start_conversion(string $dir, int $attempt): bool
         . ($speed ? ' -readrate ' . $speed : '')
         . ' -fflags +genpts -f concat -safe 0 -i ' . escapeshellarg($list)
         . ' -map 0:v? -map 0:a? -c copy -bsf:a aac_adtstoasc -avoid_negative_ts make_zero'
+        . (($meta['codec'] ?? '') === 'hevc' ? ' -tag:v hvc1' : '')   // the label Apple's and most other players expect for HEVC
         . ($frag ? ' -movflags +frag_keyframe+empty_moov+default_base_moof -min_frag_duration 30000000' : '')
         . ' ' . escapeshellarg($part) . ' 2>> ' . escapeshellarg("$dir/conversion.log") . ' < /dev/null';   // appended: conversion_log_trim() can shorten it
     // The wrapper notes its pid and, when ffmpeg ends, ffmpeg's exit code.
@@ -2405,7 +2521,8 @@ function start_conversion(string $dir, int $attempt): bool
 
     logmsg('MP4 conversion started in the background: ' . basename($dir) . ($attempt > 1 ? " (attempt $attempt)" : '')
         . ($frag ? " as a fragmented MP4 (a normal one would need ~{$needMb} MB, more than CONVERT_MEMORY_MB " . CONVERT_MEMORY_MB . ')' : " as a normal MP4 (~{$needMb} MB)")
-        . ($speed ? ' at max ' . $speed . 'x real-time speed' : ''));
+        . ($speed ? ' at max ' . $speed . 'x real-time speed' : '')
+        . (($b = load_budget(dirname(RECORDINGS_DIR))) !== null ? sprintf(' (disk budget %.1f MB/s for everything together)', $b) : ''));
     return true;
 }
 
@@ -2835,6 +2952,7 @@ function upload_step(string $dir, array &$j, float $deadline): string
     $fh = fopen($j['file'], 'rb');
     while ($j['offset'] < $total && microtime(true) < $deadline) {
         fseek($fh, $j['offset']);
+        $t0 = microtime(true);
         $data = fread($fh, $chunk);
         $end  = $j['offset'] + strlen($data) - 1;
         [$code, $h, $body] = http_full('PUT', $j['session'],
@@ -2842,6 +2960,8 @@ function upload_step(string $dir, array &$j, float $deadline): string
         if ($code === 308) {
             $j['offset'] = isset($h['range']) && preg_match('/-(\d+)$/', $h['range'], $m) ? (int)$m[1] + 1 : 0;
             $j['error'] = null;
+            $wait = load_pause(strlen($data), microtime(true) - $t0);
+            if ($wait > 0) usleep((int)(min($wait, max(0, $deadline - microtime(true))) * 1e6));
         } elseif ($code === 200 || $code === 201) {
             fclose($fh);
             return finish_upload($dir, $j, $body);
@@ -2967,6 +3087,7 @@ function write_meta(string $recDir, array $s, string $display, array $extra = []
         'timeline'       => $s['timeline'] ?? null, // [[video seconds, local time], ...] at each part start
         'changes'        => $s['changes'] ?? [],    // title/category changes during the stream
         'quality'        => $s['quality'] ?? ($old['quality'] ?? null),
+        'codec'          => $s['codec'] ?? ($old['codec'] ?? null),
         'timezone'       => date_default_timezone_get(),
     ], $extra);
     file_put_contents($f, json_encode($meta, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
@@ -3101,7 +3222,7 @@ function secrets_unreadable(string $rk): array
     foreach ($files as $f) {
         if (secret_decrypt((string)file_get_contents($f)) === null) {
             $n = basename($f, '.enc');
-            $bad[] = $n === 'token' ? 'Twitch login' : ($n === 'anthropic' ? 'Claude API key' : (strpos($n, 'youtube_') === 0 ? "YouTube account '" . substr($n, 8) . "'" : $n));
+            $bad[] = $n === 'token' ? 'Twitch login' : ($n === 'twitch_clips' ? 'Twitch clips' : ($n === 'anthropic' ? 'Claude API key' : (strpos($n, 'youtube_') === 0 ? "YouTube account '" . substr($n, 8) . "'" : $n)));
         }
     }
     if ($bad && ($st['secrets_bad'] ?? []) !== $bad) {
@@ -3128,7 +3249,7 @@ function run_manager(): void
     // (and the setup check: what the cron job's PHP has - the dashboard's web PHP can differ)
     $rk = (string)getenv('REC_KEY');
     @file_put_contents(RECORDINGS_DIR . '/.settings.json', json_encode(['timezone' => date_default_timezone_get(),
-        'quality' => QUALITY, 'convert_speed' => CONVERT_SPEED, 'php' => PHP_VERSION, 'updated' => time(),
+        'quality' => QUALITY, 'quality_default' => recording_settings(__DIR__)['quality'], 'convert_speed' => CONVERT_SPEED, 'php' => PHP_VERSION, 'updated' => time(),
         'version' => RECORDER_VERSION, 'php_binary' => PHP_BINARY,
         'rec_key' => $rk === '' ? 'missing' : (preg_match('/^[A-Za-z0-9]{16,}$/', $rk) ? 'ok' : 'weak'),
         'exec' => exec_available(), 'ffmpeg' => exec_available() ? (find_ffmpeg() ?: null) : null, 'ffmpeg_problem' => $GLOBALS['ffmpegProblem'] ?? null,
@@ -3167,6 +3288,7 @@ function run_manager(): void
     manager_checks();
     if (function_exists('status_tick')) status_tick();
     process_secret_setups();
+    if (function_exists('process_twitch_clips')) process_twitch_clips();
     check_token_health();
     if (function_exists('process_gap_repairs')) process_gap_repairs();
     process_conversions();
@@ -3175,6 +3297,8 @@ function run_manager(): void
     if (function_exists('process_summaries')) process_summaries();
     process_uploads();
     if (function_exists('process_clips')) process_clips();
+    if (function_exists('process_short_thumbnails')) process_short_thumbnails();
+    $GLOBALS['logFile'] = RECORDINGS_DIR . '/.system.log';
     process_storage_rules();
     if (function_exists('process_channel_images')) process_channel_images();
     if (function_exists('process_previews')) process_previews();
@@ -3260,17 +3384,24 @@ function io_sampler_main(): void
     $lk = fopen(RECORDINGS_DIR . '/.io_sampler.lock', 'c');
     if (!$lk || !flock($lk, LOCK_EX | LOCK_NB)) return; // the previous one is still sampling
     $end = time() + 54;
+    load_release();                          // a job still held by a sampler that was killed
+    register_shutdown_function('load_release');
+    $recent = [];                            // MB/s of recordings and website, the last 15 seconds
     while (true) {
-        io_sample();
+        $add = io_sample();
+        if ($add !== null) $recent = array_slice(array_merge($recent, [($add['record'] + $add['other']) / 1048576 / max(1, $add['dt'])]), -3);
+        $others = $recent ? array_sum($recent) / count($recent) : 0.0;
+        for ($i = 0; $i < IO_SAMPLE_INTERVAL; $i++) { load_tick($others); sleep(1); }
         if (time() + IO_SAMPLE_INTERVAL > $end) break;
-        sleep(IO_SAMPLE_INTERVAL);
     }
+    load_release();
     flock($lk, LOCK_UN);
 }
 
-function io_sample(): void
+/** Returns what was added: bytes per kind and 'dt' (seconds since the last sample), or null. */
+function io_sample(): ?array
 {
-    if (!is_dir('/proc/self')) return;
+    if (!is_dir('/proc/self')) return null;
     $stateF = RECORDINGS_DIR . '/.io_pids.json';
     $prev = json_decode((string)@file_get_contents($stateF), true) ?: [];
     $prevT = (float)($prev['t'] ?? 0);
@@ -3315,7 +3446,7 @@ function io_sample(): void
 
     $hf = RECORDINGS_DIR . '/.io_history.json';
     $h = fopen($hf, 'c+');
-    if (!$h) return;
+    if (!$h) return null;
     flock($h, LOCK_EX);
     $hist = json_decode((string)stream_get_contents($h), true) ?: [];
     $minute = (string)(intdiv((int)$now, 60) * 60);
@@ -3330,6 +3461,7 @@ function io_sample(): void
     fwrite($h, json_encode($hist));
     flock($h, LOCK_UN);
     fclose($h);
+    return $fresh ? $add + ['dt' => $now - $prevT] : null;
 }
 
 // ---------------------------------------------------------------- end of stream

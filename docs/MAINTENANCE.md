@@ -61,6 +61,7 @@ End of security support, as published by the PHP and Python projects (checked No
 | PHP 8.3 | **minimum from 2.2** | 31 December 2027 |
 | PHP 8.4 | yes | 31 December 2028 |
 | PHP 8.5 | yes | 31 December 2029 |
+| PHP 8.6 | yes (from 2.4) | 31 December 2030 |
 | Python 3.10 | no (yt-dlp dropped it) | ended October 2026 |
 | Python 3.11 | minimum for yt-dlp | October 2027 |
 | Python 3.12 / 3.13 / 3.14 | yes | October 2028 / 2029 / 2030 |
@@ -100,7 +101,7 @@ End of security support, as published by the PHP and Python projects (checked No
 | "Cron stopped?" / *Recorder Not Running* (no cron run for 3 minutes) | header pill |
 | Per-streamer log (`recordings/<streamer>/recorder.log`) and `conversion.log` per recording | dashboard → streamer → Log |
 | Setup check (versions, ffmpeg, yt-dlp + Python, keys, HTTPS) | Settings → Setup check |
-| CI failing on a push (tests on PHP 8.3, 8.4 and 8.5, PHPStan, the upgrade test) | GitHub → Actions |
+| CI failing on a push (tests on PHP 8.3 to 8.6, PHPStan, the upgrade test) | GitHub → Actions |
 | The weekly service check (`php record.php --service-check`, Mondays) opening or updating an issue labelled `service-check`; it closes it when everything works again | GitHub → Issues |
 | A host's security or resource warning by email | your inbox: check processes with `ps -u <user> -o pid,etime,args` |
 

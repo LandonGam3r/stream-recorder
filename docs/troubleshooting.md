@@ -49,7 +49,15 @@ Start with the dashboard: the **Cron** chip, the **Alerts**, and each streamer's
 | `MP4 is SHORTER than the recording` | Both files are kept; `conversion.log` says why. |
 
 **Conversions are slow or the website gets sluggish during conversions**
-- Your host's IO limit is being reached. Set `CONVERT_SPEED` (e.g. `4`) and keep `CONVERT_WHEN_IDLE` on. Check with the dashboard's IO graph.
+- Your host's IO limit is being reached. Fill it in under Settings > Recording (from 2.4) and keep `CONVERT_WHEN_IDLE` on. Check with the dashboard's IO graph.
+
+**A recording is black or doesn't play in the browser, only the sound does**
+- It was recorded in 1440p or 4K, which Twitch sends as HEVC. Use Chrome or Edge on a computer whose graphics card supports it (on Windows also install *HEVC Video Extensions* from the Microsoft Store), or download it and play it in VLC or MPC-HC. To get recordings that play everywhere, choose *Best that plays everywhere* for the streamer.
+
+**No Twitch clips are made**
+- The streamer's Clips tab shows moments it looked at but didn't clip, with the reason, and the streamer's log has a line per attempt (`Live clip: ...`).
+- *Twitch does not let you clip here*: the streamer switched clips off, or keeps them for followers or subscribers.
+- *Twitch did not accept it* while connecting: the app's Client Type must be *Public* ([clips.md](clips.md#connecting-twitch-once)).
 
 **A conversion keeps failing**
 - Create `STOP-CONVERSIONS.txt` in the recorder folder to stop everything, look at `conversion.log`, delete the file again, and put `convert-again.txt` in the recording's folder to retry.

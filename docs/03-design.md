@@ -80,8 +80,10 @@ A newer data version than the code knows (after a rollback) is left alone and re
 - **Switches for risky features:** `GAP_REPAIR`, `YTDLP`, `UPDATE_CHECK`, `CATCH_UP_MINUTES`, emote pictures off by default.
 - **Test hooks:** `SR_TEST_BASE` sends every outside request to a stand-in server, so whole recordings can be tested without the real platforms.
 
+- **2.4:** `load.php` is the one place that knows the host's limit; jobs ask it (`load_busy`, `load_conversion_speed`) and are held back from outside, so a new kind of job only needs a line in `load_job_kind()`. Twitch's official API (clips) lives in `clips.php`, apart from the web player's API that recording uses.
+
 ## Environments and CI
 
 - **Development:** a sandbox with stand-in servers for Twitch, Kick, YouTube, Google and Anthropic, and a demo dashboard with invented streamers for screenshots.
-- **Test:** GitHub Actions on every push: unit tests, HTTP tests, Python tests, PHPStan, secrets check, copies check, version check, Docker build, the upgrade test; on PHP 8.3, 8.4 and 8.5. Weekly: a check against the real services.
+- **Test:** GitHub Actions on every push: unit tests, HTTP tests, Python tests, PHPStan, secrets check, copies check, version check, Docker build, the upgrade test; on PHP 8.3 to 8.6. Weekly: a check against the real services.
 - **Production:** the user's own host or PC. Releases are tags on `main`; a workflow builds the zip and its checksum.

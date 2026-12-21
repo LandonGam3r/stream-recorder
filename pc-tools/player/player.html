@@ -51,6 +51,8 @@
   #cVol { width: 80px; accent-color: #fff; }
   #cTime { font-size: 13px; margin-left: 8px; font-variant-numeric: tabular-nums; color: #eee; }
   #cRate { background: rgba(0,0,0,.4); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 6px; font: inherit; font-size: 12px; padding: 3px 4px; margin-right: 4px; }
+  #formatNote { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 32px)); padding: 18px 20px; border-radius: 12px; background: #1d1f28; border: 1px solid #3a3d4d; line-height: 1.5; }
+  #formatNote[hidden] { display: none; } #formatNote b { display: block; margin-bottom: 4px; } #formatNote button { margin-top: 12px; }
   /* chat search bar */
   .chatbar { display: flex; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   .chatbar input[type=search] { flex: 1; min-width: 120px; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 5px 9px; font: inherit; font-size: 13px; }
@@ -160,13 +162,34 @@
   @keyframes ovIn { from { opacity: 0; transform: translateY(6px); } }
   #cOv, #cTl { background: rgba(0,0,0,.4); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 6px; font: inherit; font-size: 12px; padding: 3px 6px; margin-right: 4px; }
   #cTl.on { border-color: var(--accent); color: var(--accent); }
+  /* Narrow picture (phones, or a wide docked chat): the buttons wrap instead of pushing fullscreen off the screen. */
+  #stage { container-type: inline-size; }
+  @container (max-width: 620px) {
+    #controls { padding: 20px 8px 6px; } #ctrlRow { flex-wrap: wrap; row-gap: 2px; } #cVol { display: none; }
+    #ctrlRow button.ic { width: 40px; height: 40px; } #cTime { margin-left: 4px; white-space: nowrap; }
+    #cFull { order: 3; } #ctrlRow .grow { order: 2; } #cTl, #cOv, #cSubs, #cSubStyle, #cRate { order: 4; min-height: 36px; max-width: 46%; }
+    #formatNote { font-size: 13px; padding: 12px 14px; }
+  }
+  @media (max-width: 700px), (max-height: 500px) {   /* phones */
+    header { padding: 8px 10px; gap: 8px; } header h1, #popBtn { display: none; } #info { min-width: 120px; }
+    video { max-height: none; }
+  }
+  @media (max-height: 500px) and (orientation: landscape) { header .syncgroup, .chatbar .me { display: none; } #dock { width: min(280px, 36vw); } }
+  @media (max-width: 700px) and (orientation: portrait) {   /* upright: picture, controls and chat below each other */
+    #info { flex-basis: 100%; }
+    main { flex-direction: column; } #dock { width: auto; flex: 1; border-left: 0; border-top: 1px solid var(--line); min-height: 160px; }
+    #stage:not(:fullscreen) { flex: none; flex-direction: column; align-items: stretch; justify-content: flex-start; }
+    #stage:not(:fullscreen) video { height: auto; aspect-ratio: 16 / 9; }
+    #stage:not(:fullscreen) #controls, #stage.idle:not(:fullscreen) #controls { position: static; opacity: 1; pointer-events: auto; background: var(--panel); order: 1; }
+    #stage:not(:fullscreen) #tlPanel, #stage:not(:fullscreen) #subPanel, #stage:not(:fullscreen) #formatNote { position: static; transform: none; order: 2; width: auto; max-width: none; max-height: 38vh; overflow: auto; margin: 8px; }
+  }
 </style>
 </head>
 <body>
 <header>
   <h1>Stream player</h1>
   <div id="info">No recording loaded</div>
-  <div class="group">
+  <div class="group syncgroup">
     <span class="lbl">Chat sync</span>
     <button data-off="-5" title="Chat earlier">−5s</button>
     <button data-off="-1">−1s</button>
@@ -198,6 +221,7 @@
       <div class="sp-row"><button id="spResetPos">Reset position</button><button id="spReset">Reset all</button></div>
     </div>
     <div id="ovChat" hidden></div>
+    <div id="formatNote" hidden role="status"><b></b><span></span><br><button type="button">Try anyway</button></div>
     <div id="tlPanel" hidden>
       <div class="sp-head"><b>Moments</b><button id="tlClose" title="Close">✕</button></div>
       <div id="tlAdd"><input id="tlNote" maxlength="200" placeholder="Note for a bookmark here (optional)"><button id="tlAddBtn" class="primary">Bookmark</button></div>
@@ -773,6 +797,18 @@
   }
 
   // Shared by local files and recordings opened from the dashboard.
+  /** Recordings in 1440p or 4K are HEVC (or AV1): say so when this browser can't show that, instead of a black picture. */
+  function formatNote(meta) {
+    const box = document.getElementById('formatNote'), type = { hevc: 'video/mp4; codecs="hvc1.1.6.L153.B0"', av1: 'video/mp4; codecs="av01.0.12M.08"' }[meta.codec];
+    box.hidden = true;
+    if (!type || video.canPlayType(type) !== '') return;
+    box.querySelector('b').textContent = 'This browser can\u2019t show this recording';
+    box.querySelector('span').textContent = 'It was recorded in ' + String(meta.quality || '').replace(/ \(.*$/, '') + ' as ' + meta.codec.toUpperCase() + '. '
+      + (meta.codec === 'hevc' ? 'Chrome and Edge can play that on a computer whose graphics card supports it (on Windows also with "HEVC Video Extensions" from the Microsoft Store). ' : 'A current Chrome, Edge or Firefox plays it. ')
+      + 'Or download the video and play it with VLC or MPC-HC.';
+    box.querySelector('button').onclick = () => { box.hidden = true; video.play().catch(() => {}); };
+    box.hidden = false;
+  }
   function start(src) {
     const chatFile = src.chatText != null;
     const vid = { name: src.name, size: src.size };
@@ -807,6 +843,7 @@
     setEmotes(src.emotesText);
     momentsStart(src, meta);
     video.src = src.url;
+    formatNote(meta);
     // Opened from a time in an AI summary (…#t=seconds): start there.
     const jump = /(?:^#|&)t=(\d+)/.exec(location.hash);
     if (jump) video.addEventListener('loadedmetadata', () => { video.currentTime = Math.min(+jump[1], (video.duration || 1e9) - 1); }, { once: true });

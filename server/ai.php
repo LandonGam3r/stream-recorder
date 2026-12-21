@@ -104,8 +104,9 @@ After the summary, add one block for the recorder in exactly this form (it is no
 {"chapters": [["0:00:00", "chapter title"], ...], "clips": [["h:mm:ss", "h:mm:ss", "clip title"], ...], "thumbnail": {"picture": "h:mm:ss", "text": "few words"}}
 </extras>
 - chapters: 4 to 15 chapters for YouTube that follow the stream's parts, the first at 0:00:00, in order, at least 2 minutes apart, titles of at most 50 characters without emojis.
-- clips: 2 to 6 moments of 15 to 60 seconds that work on their own as a short clip (funny, exciting or important), from a few seconds before the moment to its end; titles of at most 60 characters.
+- clips: 2 to 6 moments of 15 to 60 seconds that work on their own as a short clip (funny, exciting or important), the strongest first, each from a few seconds before the moment to its end; titles of at most 60 characters.
 - thumbnail: the time of one of the pictures you were given that would make the most eye-catching YouTube thumbnail (a clear, expressive moment, ideally one of the clips), and 2 to 5 punchy words to put on it, in English. Leave "thumbnail" out when there are no pictures.
+- live_clips: only when the material lists clips made during the stream: add "live_clips": [["id", "keep" or "weak", "a few words why"], ...] for each of them, judged with what you know now ("weak" when the moment led nowhere, is unclear on its own, or shows nothing special).
 TXT;
 }
 
@@ -145,6 +146,7 @@ function ai_take_extras(string $dir, string $text, float $length): string
         $out['thumbnail'] = ['t' => (int)$t, 'text' => ai_clean((string)($th['text'] ?? ''), 40)];
     }
     file_put_contents("$dir/ai_extras.json", json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+    if (function_exists('live_clips_judge')) live_clips_judge($dir, (array)($j['live_clips'] ?? []));
     return $text;
 }
 
@@ -154,6 +156,7 @@ function ai_after_summary(string $dir): void
     $set = summary_settings(dirname(RECORDINGS_DIR));
     $x = ai_read("$dir/ai_extras.json");
     if (!empty($set['thumbnail']) && isset($x['thumbnail'])) ai_make_thumbnail($dir, (float)$x['thumbnail']['t'], (string)$x['thumbnail']['text']);
+    if (function_exists('auto_shorts')) auto_shorts($dir);
 }
 
 // ---- YouTube chapters
@@ -269,22 +272,26 @@ function ai_draw_text(string $in, string $out, string $text, string $font): bool
     return $ok && is_file($out);
 }
 
+/** Sets a picture as a YouTube video's thumbnail; returns what happened ("set" or "not set: why"). */
+function youtube_set_thumbnail(string $acct, string $videoId, string $file): string
+{
+    $err = null;
+    $tok = youtube_access_token($acct, $err);
+    if (!$tok) return 'not set: ' . ($err ?? 'no access');
+    [$code, , $body] = http_full('POST', 'https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=' . rawurlencode($videoId),
+        ["Authorization: Bearer $tok", 'Content-Type: image/jpeg'], (string)file_get_contents($file), 60);
+    $msg = (string)(json_decode($body, true)['error']['message'] ?? '');
+    return $code === 200 ? 'set' : ($code === 403
+        ? 'not set: YouTube allows custom thumbnails only on verified channels (verify your channel with a phone number in YouTube Studio)'
+        : "not set: HTTP $code" . ($msg !== '' ? ' - ' . mb_substr(strip_tags($msg), 0, 150) : ''));
+}
+
 /** After the YouTube upload of a recording: set its thumbnail. */
 function ai_after_upload(string $dir, string $videoId, string $acct): void
 {
     if ($videoId === '' || !is_file("$dir/thumbnail.jpg")) return;
     if (empty(summary_settings(dirname(RECORDINGS_DIR))['thumbnail'])) return;
-    $err = null;
-    $tok = youtube_access_token($acct, $err);
-    $res = 'not set: ' . ($err ?? 'no access');
-    if ($tok) {
-        [$code, , $body] = http_full('POST', 'https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=' . rawurlencode($videoId),
-            ["Authorization: Bearer $tok", 'Content-Type: image/jpeg'], (string)file_get_contents("$dir/thumbnail.jpg"), 60);
-        $msg = (string)(json_decode($body, true)['error']['message'] ?? '');
-        $res = $code === 200 ? 'set' : ($code === 403
-            ? 'not set: YouTube allows custom thumbnails only on verified channels (verify your channel with a phone number in YouTube Studio)'
-            : "not set: HTTP $code" . ($msg !== '' ? ' - ' . mb_substr(strip_tags($msg), 0, 150) : ''));
-    }
+    $res = youtube_set_thumbnail($acct, $videoId, "$dir/thumbnail.jpg");
     logmsg("YouTube thumbnail $res");
     $f = "$dir/meta.json";
     $meta = json_decode((string)@file_get_contents($f), true) ?: [];
@@ -296,21 +303,59 @@ function ai_after_upload(string $dir, string $videoId, string $acct): void
 /**
  * The dashboard asks for a clip: $kind 'clip' (as recorded) or 'short' (vertical, for YouTube Shorts).
  * A Short's $layout: 'facecam' (the streamer's face cam on top, the game below) or 'center' (the middle of the picture).
+ * $live: the id of a live Twitch clip to cut from the recording, instead of the summary's clip $index. $title: your own title.
  */
-function clip_request(string $dir, int $index, string $kind, string $upload, string $layout = 'center'): ?string
+function clip_request(string $dir, int $index, string $kind, string $upload, string $layout = 'center', string $title = '', string $live = ''): ?string
 {
-    $x = ai_read("$dir/ai_extras.json");
-    $c = $x['clips'][$index] ?? null;
-    if (!is_array($c)) return 'That clip is not in the summary anymore.';
+    if ($live !== '') {
+        $c = null;
+        foreach (json_decode((string)@file_get_contents("$dir/live_clips.json"), true) ?: [] as $l) if (($l['id'] ?? '') === $live) $c = [(int)$l['t'], (int)$l['t'] + max(10, (int)($l['len'] ?? 30)), (string)($l['title'] ?? '') ?: 'Clip'];
+        $index = -1;
+    } else $c = ai_read("$dir/ai_extras.json")['clips'][$index] ?? null;
+    if (!is_array($c)) return $live !== '' ? 'That live clip is no longer listed.' : 'That clip is not in the summary anymore.';
+    $title = ai_clean($title, 80);
+    if ($title !== '') $c[2] = $title;
     if (!is_file("$dir/video.mp4")) return 'This recording has no video.mp4 (anymore).';
     $layout = $kind === 'short' && $layout === 'facecam' ? 'facecam' : 'center';
-    return ai_update("$dir/clips.json", function (array &$list) use ($c, $index, $kind, $upload, $layout) {
-        foreach ($list as $e) if (($e['i'] ?? -1) === $index && ($e['kind'] ?? '') === $kind && in_array($e['state'] ?? '', ['queued', 'cutting', 'done'], true)) return 'That one is already made or being made.';
+    return ai_update("$dir/clips.json", function (array &$list) use ($c, $index, $kind, $upload, $layout, $live) {
+        foreach ($list as $e) if (($e['i'] ?? -1) === $index && ($e['live'] ?? '') === $live && ($e['kind'] ?? '') === $kind && in_array($e['state'] ?? '', ['queued', 'cutting', 'done'], true)) return 'That one is already made or being made.';
         if (count($list) >= 40) return 'At most 40 clips per recording.';
         $list[] = ['id' => bin2hex(random_bytes(4)), 'i' => $index, 'kind' => $kind, 'start' => $c[0], 'end' => $c[1], 'title' => $c[2],
-            'state' => 'queued', 'upload' => $upload, 'asked' => time(), 'layout' => $layout];
+            'state' => 'queued', 'upload' => $upload, 'asked' => time(), 'layout' => $layout] + ($live !== '' ? ['live' => $live] : []);
         return null;
     });
+}
+
+/** The dashboard: another title for a made or waiting clip, and (with $acct) its upload to YouTube. Returns an error or null. */
+function clip_change(string $dir, string $id, string $title, ?string $acct): ?string
+{
+    $title = ai_clean($title, 80);
+    return ai_update("$dir/clips.json", function (array &$list) use ($id, $title, $acct) {
+        foreach ($list as &$e) {
+            if (($e['id'] ?? '') !== $id) continue;
+            if (!empty($e['youtube'])) return 'It is on YouTube already: change it in YouTube Studio, or delete it here and make it again.';
+            if ($title !== '' && $title !== $e['title']) { $e['title'] = $title; unset($e['thumb'], $e['thumb_tries']); }   // the title is on the thumbnail
+            if ($acct !== null) {
+                if (($e['state'] ?? '') === 'failed') return 'That clip failed: delete it and make it again.';
+                $e['upload'] = $acct;
+                if ($e['state'] === 'done') $e['send'] = true;        // the next run queues it
+            }
+            return null;
+        }
+        return 'That clip no longer exists.';
+    });
+}
+
+/** Puts a finished clip in the YouTube queue. */
+function clip_queue_upload(string $dir, array $e): void
+{
+    $file = "$dir/clips/{$e['id']}.mp4";
+    if (!is_file($file) || !function_exists('queue_update')) return;
+    queue_update(function (array &$q) use ($file, $dir, $e) {
+        $q[$file] = ['account' => $e['upload'], 'tries' => 0, 'session' => null, 'offset' => 0, 'size' => (int)filesize($file), 'file' => $file,
+            'queued' => time(), 'not_before' => 0, 'error' => null, 'rec' => $dir, 'clip' => $e['id']];
+    }, 'upload');
+    logmsg('Queued for YouTube (' . $e['upload'] . '): ' . ($e['kind'] === 'short' ? 'Short' : 'clip') . " \"{$e['title']}\"");
 }
 
 /** In the manager: cut one queued clip at a time (not while recording: the host's disk limit), then upload it when asked. */
@@ -323,6 +368,10 @@ function process_clips(): void
         $dir = dirname($cf);
         $GLOBALS['logFile'] = dirname($dir) . '/recorder.log';
         foreach (ai_read($cf) as $e) {
+            if (($e['state'] ?? '') === 'done' && !empty($e['send'])) {   // "Upload" on the dashboard, after it was cut
+                ai_update($cf, function (array &$l) use ($e) { foreach ($l as &$x) if ($x['id'] === $e['id']) unset($x['send']); });
+                if (($e['upload'] ?? '') !== '') clip_queue_upload($dir, $e);
+            }
             if (($e['state'] ?? '') !== 'cutting') continue;
             $out = "$dir/clips/{$e['id']}.mp4";
             $exit = "$dir/clips/{$e['id']}.exit";
@@ -336,18 +385,12 @@ function process_clips(): void
                 foreach ($l as &$x) if ($x['id'] === $e['id']) { $x['state'] = $ok ? 'done' : 'failed'; $x['finished'] = time(); if (!$ok) $x['error'] = mb_substr($log ?: 'ffmpeg stopped', -300); }
             });
             logmsg(($e['kind'] === 'short' ? 'Short' : 'Clip') . " \"{$e['title']}\" " . ($ok ? 'ready' : 'failed: ' . mb_substr($log, -200)));
-            if ($ok && ($e['upload'] ?? '') !== '' && function_exists('queue_update')) {
-                $file = $out;
-                queue_update(function (array &$q) use ($file, $dir, $e) {
-                    $q[$file] = ['account' => $e['upload'], 'tries' => 0, 'session' => null, 'offset' => 0, 'size' => (int)filesize($file), 'file' => $file,
-                        'queued' => time(), 'not_before' => 0, 'error' => null, 'rec' => $dir, 'clip' => $e['id']];
-                }, 'upload');
-                logmsg('Queued for YouTube (' . $e['upload'] . '): ' . ($e['kind'] === 'short' ? 'Short' : 'clip') . " \"{$e['title']}\"");
-            }
+            if ($ok && ($e['upload'] ?? '') !== '') clip_queue_upload($dir, $e);
         }
     }
     if (!$ff || !exec_available() || any_channel_recording()) return;
     if (function_exists('disk_low') && disk_low()[1]) return; // no room: wait (recordings come first)
+    if (function_exists('load_busy') && load_busy() !== null) return; // one heavy job at a time (with a disk budget)
     foreach (glob(RECORDINGS_DIR . '/*/.facecam_find') ?: [] as $req) {   // "Find with Claude" on the dashboard
         $chanDir = dirname($req);
         $rec = trim((string)file_get_contents($req));
@@ -513,6 +556,7 @@ function ai_work_due(): bool
 {
     if (!function_exists('summary_api_key') || !is_file(SECRET_DIR . '/anthropic.enc')) return false;
     if (ai_read(RECORDINGS_DIR . '/.ai_pending.json')) return true;
+    if (function_exists('asks_due') && asks_due()) return true;
     $set = summary_settings(dirname(RECORDINGS_DIR));
     if (ai_checkins_wanted($set) && ai_checkins_due()) return true;
     if ((!empty($set['digest']) || is_file(RECORDINGS_DIR . '/.digests/.again')) && ai_digest_due() !== null) return true;
@@ -534,6 +578,7 @@ function ai_worker(): void
         if (strpos(realpath($dir) ?: '', realpath(RECORDINGS_DIR) . '/') !== 0) continue;
         ask_answer_all($dir);
     }
+    if (function_exists('asks_work')) asks_work($deadline);
     $set = summary_settings(dirname(RECORDINGS_DIR));
     if (ai_checkins_wanted($set) && time() < $deadline) ai_checkins();
     if (time() < $deadline && ($week = ai_digest_due()) !== null) {

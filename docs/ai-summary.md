@@ -77,8 +77,9 @@ These build on a Claude summary. Switch them on under *Also* on the AI summaries
 |---|---|---|
 | **YouTube chapters** | 3 or more chapters (at least a minute apart) at the top of the YouTube description. The upload waits for the summary, at most 2 hours; without one it goes ahead without chapters. | none extra |
 | **Thumbnail on YouTube** | Claude picks the most eye-catching picture and 2–4 words; the server puts the words on it in big letters and sets it on the video after the upload. YouTube only allows custom thumbnails on [verified channels](https://www.youtube.com/verify). Text needs PHP's GD with a font (Setup check shows it). | none extra |
-| **Clips** | 2 to 6 moments of 15–60 s are listed under the summary. *Cut clip* makes an MP4 in the recording's `clips/` folder without re-encoding; *Make Short* makes a vertical 1080×1920 version (re-encoded, a minute or two each): the streamer's face cam on top and the game below (Claude finds the face cam once per streamer from one picture; you can correct it, see [dashboard.md](dashboard.md#face-cam-for-shorts)), or the middle of the picture. Either can go to a YouTube account, private like the streams. Cut on the server while nothing records. | none |
+| **Clips** | 2 to 6 moments of 15–60 s are listed on the streamer's [Clips tab](clips.md), where you can also rename them, let the best ones become Shorts by themselves, and switch on live clips on Twitch. *Cut clip* makes an MP4 in the recording's `clips/` folder without re-encoding; *Make Short* makes a vertical 1080×1920 version (re-encoded, a minute or two each): the streamer's face cam on top and the game below (Claude finds the face cam once per streamer from one picture; you can correct it, see [dashboard.md](dashboard.md#face-cam-for-shorts)), or the middle of the picture. Either can go to a YouTube account, private like the streams. Cut on the server while nothing records. | none |
 | **Ask Claude** | Questions about one recording in its [text view](dashboard.md#the-text-view), answered from the summary, spoken words and chat. The answer arrives at the next cron run (a minute or two). | a fraction of a cent (Haiku) |
+| **Ask about every stream** | One question over all recordings, and saved questions that are checked against every new stream ([dashboard.md](dashboard.md#ask-about-every-stream)). | about a cent or less per question; a saved question much less per stream |
 | **Live check-ins** | Every 30 minutes while a streamer is live, a few sentences on what's going on, from the last half hour of chat, on Home, their card and in the text view's Moments. Choose *only while the dashboard is open* (the default from 2.3: no cost while nobody reads them), *always* (every stream gets them, also kept with the recording) or *off*. | about $0.001–0.01 each |
 | **Weekly digest** | Every Monday, last week's streams in one overview made from their summaries, on the AI card. | about a cent |
 
@@ -104,11 +105,12 @@ In the recording folder:
 - `ai_summary.json`: state, model, cost and source.
 - `ai_frames/`: the pictures, only while a summary is being made.
 - `ai_extras.json`: chapters, clips and the thumbnail choice; `thumbnail.jpg`; `clips.json` and `clips/` with cut clips.
-- `ai_ask.json`: questions and answers; `checkins.json`: live check-ins.
+- `ai_ask.json`: questions and answers; `checkins.json`: live check-ins; `live_clips.json`: clips made on Twitch during the stream.
 
 In the recorder folder:
 - `summary_settings.json`: the card's settings.
 - `recordings/.digests/`: the weekly digests.
+- `recordings/.asks.json`: questions over all recordings.
 - `secret/anthropic.enc`: the encrypted key.
 - `secret/anthropic_status.json`: the key check.
 
