@@ -12,6 +12,8 @@
 
 // ---------------------------------------------------------------- recording
 
+// From 2.4 you choose the quality on the dashboard: Settings > Recording, and per streamer. This line counts until you
+// do, and stops working in version 3.
 // 'best' (source quality), or a rendition such as '1080p60', '720p60', '720p30', '480p30',
 // '360p30', '160p30', 'audio_only'. Falls back to 'best' if a channel doesn't offer it.
 // Rough sizes per hour: best/1080p60 ≈ 2.8 GB, 720p60 ≈ 1.6 GB, 480p30 ≈ 0.6 GB.
@@ -67,7 +69,8 @@ define('DELETE_TS_AFTER_CONVERT', true);
 // hosting with a disk IO limit.
 define('CONVERT_WHEN_IDLE', true);
 
-// Speed cap as a multiple of real time (0 = as fast as possible). On shared hosting with a ~7 MB/s
+// Speed cap as a multiple of real time (0 = as fast as possible). With your host's disk limit filled in on the dashboard
+// (Settings > Recording) the speed is chosen per recording, and this is the most it may be. Without it: on shared hosting with a ~7 MB/s
 // IO limit, 4 keeps a 1080p60 conversion just under the limit.
 define('CONVERT_SPEED', 0);
 

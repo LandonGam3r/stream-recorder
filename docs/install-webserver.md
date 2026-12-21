@@ -44,8 +44,7 @@ If your host has no ffmpeg:
 
 **Disk IO limits:** many shared hosts limit disk traffic per account (often a few MB/s; cPanel → *Resource Usage* shows it).
 - A conversion reads and writes the whole recording, so by default conversions only start while nothing is recording (`CONVERT_WHEN_IDLE`), at the lowest priority.
-- Set `CONVERT_SPEED` to stay under the limit: with ~7 MB/s, `4` works for 1080p60.
-- Set the same limit as `IO_LIMIT_MB` in the dashboard's `config.php` to see it in the IO graph.
+- Fill in the limit on the dashboard: Settings > Recording > *Your host's limit*. All heavy work together then stays under it ([how](dashboard.md#settings-recording)), and the IO graph shows it as a line.
 
 ## 4. The dashboard
 

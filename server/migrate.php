@@ -99,7 +99,7 @@ function migrate_backup(int $from, int $to): string
     $dst = RECORDINGS_DIR . "/.backup-$from-$to";
     @mkdir($dst, 0700, true);
     $files = array_merge(
-        array_filter([CHANNELS_FILE, MOMENTS_FILE, dirname(RECORDINGS_DIR) . '/summary_settings.json'], 'is_file'),
+        array_filter([CHANNELS_FILE, MOMENTS_FILE, dirname(RECORDINGS_DIR) . '/summary_settings.json', dirname(RECORDINGS_DIR) . '/recording_settings.json'], 'is_file'),
         glob(RECORDINGS_DIR . '/.*.json') ?: [],
         glob(RECORDINGS_DIR . '/*/state.json') ?: [],
         glob(RECORDINGS_DIR . '/*/.*.json') ?: []

@@ -17,7 +17,7 @@ jobs:
           # Files that only exist on a real installation.
           for f in $(git ls-files); do
             case "$f" in
-              server/config.php|dashboard/config.php|*/secret/*|*.enc|*token_setup.txt|*anthropic_setup.txt|*dashboard_key*|*client_secret*.json|*youtube_setup_*.json|pc-tools/*/accounts/*|pc-tools/*/config.json|pc-tools/summarize/summaries/*|server/channels.json|server/recordings/*|docker/.env|*/.env)
+              server/config.php|dashboard/config.php|*/secret/*|*.enc|*token_setup.txt|*anthropic_setup.txt|*dashboard_key*|*client_secret*.json|*youtube_setup_*.json|pc-tools/*/accounts/*|pc-tools/*/config.json|pc-tools/summarize/summaries/*|server/channels.json|server/recording_settings.json|server/recordings/*|docker/.env|*/.env)
                 echo "::error file=$f::this file must not be in the repository"; bad=1 ;;
             esac
           done
@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.3', '8.4', '8.5']
+        php: ['8.3', '8.4', '8.5', '8.6']
     name: tests (PHP ${{ matrix.php }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

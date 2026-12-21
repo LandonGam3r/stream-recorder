@@ -114,6 +114,10 @@ function gaps_after_stream(string $dir): bool
     $meta = json_decode((string)@file_get_contents("$dir/meta.json"), true) ?: [];
     $holes = gaps_find($meta, (float)($meta['recorded_seconds'] ?? 0));
     if (!$holes) return false;
+    if (!in_array($meta['codec'] ?? 'h264', ['h264', '', null], true)) {   // pieces of another format can't go into the same MP4
+        logmsg('Gap repair: ' . gaps_describe($holes) . ' - left as it is: this recording is ' . strtoupper((string)$meta['codec']) . ', and the VOD can\'t be relied on to have the same format');
+        return false;
+    }
     $parts = video_sources($dir);
     if (count($parts) !== count((array)$meta['timeline']) || basename($parts[0]) === 'video.ts') {
         logmsg('Gap repair: the parts don\'t match the timeline (older recording?) - skipped');
@@ -270,7 +274,7 @@ function gaps_apply(string $dir, array $meta, array $fills): void
         }
         file_put_contents("$dir/viewers.txt", implode("\n", $lines) . "\n");
     }
-    foreach (['checkins.json', 'bookmarks.json'] as $jf) {
+    foreach (['checkins.json', 'bookmarks.json', 'live_clips.json'] as $jf) {
         if (!is_file("$dir/$jf")) continue;
         $l = json_decode((string)file_get_contents("$dir/$jf"), true) ?: [];
         foreach ($l as $i => $x) if (isset($x['t'])) $l[$i]['t'] = round(gaps_shift((float)$x['t'], $fills), 1);

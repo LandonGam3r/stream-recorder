@@ -194,6 +194,7 @@ function process_summaries(): void
             if (empty($meta['stream_ended']) && time() - (int)@filemtime("$dir/meta.json") < 3600) { summary_note($dir, 'waits until the stream has ended'); continue; }
             if (isset($convertQ[$dir])) { summary_note($dir, 'waits for the MP4 conversion'); continue; }
             if (function_exists('scan_holds_upload') && scan_holds_upload($dir)) { summary_note($dir, 'waits for the PC scan (or Skip)'); continue; }
+            if ($state === 'queued' && $set['pictures'] && function_exists('load_busy') && ($b = load_busy()) !== null) { summary_note($dir, "waits for another job ($b) to finish"); continue; }
             if ($state === 'queued' && $set['pictures'] && summary_start_frames($dir, $meta)) continue;
             if ($state === 'pictures' && !summary_frames_done($dir)) continue;
             if ($sentOne) continue; // one upload of material per run
@@ -419,9 +420,13 @@ function summary_build_request(string $dir, array $meta, string $model): array
     if ($cats) $head[] = "Category over time (from Twitch):\n" . implode("\n", $cats);
     if (!empty($meta['moments'])) {
         $mo = [];
-        foreach (array_slice($meta['moments'], 0, 60) as $m) if (is_array($m)) $mo[] = summary_clock((float)$m[0]) . ' ' . ($m[1] ?? '') . (isset($m[2]) && $m[2] !== '' ? ' - ' . moments_unlink((string)$m[2]) : '');
+        $per = [];   // a rule with hundreds of hits must not hide the others
+        $some = array_filter($meta['moments'], function ($m) use (&$per) { return is_array($m) && ($per[$m[1] ?? ''] = ($per[$m[1] ?? ''] ?? 0) + 1) <= 20; });
+        foreach (array_slice($some, 0, 60) as $m) $mo[] = summary_clock((float)$m[0]) . ' ' . ($m[1] ?? '') . (isset($m[2]) && $m[2] !== '' ? ' - ' . moments_unlink((string)$m[2]) : '');
         if ($mo) $head[] = "Moments found by the recorder's rules (label - detail):\n" . implode("\n", $mo);
     }
+
+    if (function_exists('live_clips_text') && ($lc = live_clips_text($dir)) !== '') $head[] = $lc;
 
     $speech = summary_transcript_text($dir);
     if ($speech === null) $notes[] = 'no PC scan, so without what the streamer said';

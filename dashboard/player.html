@@ -51,6 +51,13 @@
   #cVol { width: 80px; accent-color: #fff; }
   #cTime { font-size: 13px; margin-left: 8px; font-variant-numeric: tabular-nums; color: #eee; }
   #cRate { background: rgba(0,0,0,.4); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 6px; font: inherit; font-size: 12px; padding: 3px 4px; margin-right: 4px; }
+  /* Phones: the buttons wrap instead of pushing fullscreen off the screen, and are large enough to tap. */
+  @media (max-width: 700px) {
+    #controls { padding: 20px 8px 6px; } #ctrlRow { flex-wrap: wrap; row-gap: 2px; } #cVol { display: none; } #ctrlRow button.ic { width: 44px; height: 44px; } #cFull { order: 3; } #cTime { margin-left: 4px; }
+    #ctrlRow .grow { order: 2; } #cTl, #cOv, #cSubs, #cSubStyle, #cRate { order: 4; min-height: 40px; max-width: 46%; }
+  }
+  #formatNote { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 32px)); padding: 18px 20px; border-radius: 12px; background: #1d1f28; border: 1px solid #3a3d4d; line-height: 1.5; }
+  #formatNote[hidden] { display: none; } #formatNote b { display: block; margin-bottom: 4px; } #formatNote button { margin-top: 12px; }
   /* chat search bar */
   .chatbar { display: flex; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   .chatbar input[type=search] { flex: 1; min-width: 120px; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 5px 9px; font: inherit; font-size: 13px; }
@@ -198,6 +205,7 @@
       <div class="sp-row"><button id="spResetPos">Reset position</button><button id="spReset">Reset all</button></div>
     </div>
     <div id="ovChat" hidden></div>
+    <div id="formatNote" hidden role="status"><b></b><span></span><br><button type="button">Try anyway</button></div>
     <div id="tlPanel" hidden>
       <div class="sp-head"><b>Moments</b><button id="tlClose" title="Close">✕</button></div>
       <div id="tlAdd"><input id="tlNote" maxlength="200" placeholder="Note for a bookmark here (optional)"><button id="tlAddBtn" class="primary">Bookmark</button></div>
@@ -773,6 +781,18 @@
   }
 
   // Shared by local files and recordings opened from the dashboard.
+  /** Recordings in 1440p or 4K are HEVC (or AV1): say so when this browser can't show that, instead of a black picture. */
+  function formatNote(meta) {
+    const box = document.getElementById('formatNote'), type = { hevc: 'video/mp4; codecs="hvc1.1.6.L153.B0"', av1: 'video/mp4; codecs="av01.0.12M.08"' }[meta.codec];
+    box.hidden = true;
+    if (!type || video.canPlayType(type) !== '') return;
+    box.querySelector('b').textContent = 'This browser can\u2019t show this recording';
+    box.querySelector('span').textContent = 'It was recorded in ' + String(meta.quality || '').replace(/ \(.*$/, '') + ' as ' + meta.codec.toUpperCase() + '. '
+      + (meta.codec === 'hevc' ? 'Chrome and Edge can play that on a computer whose graphics card supports it (on Windows also with "HEVC Video Extensions" from the Microsoft Store). ' : 'A current Chrome, Edge or Firefox plays it. ')
+      + 'Or download the video and play it with VLC or MPC-HC.';
+    box.querySelector('button').onclick = () => { box.hidden = true; video.play().catch(() => {}); };
+    box.hidden = false;
+  }
   function start(src) {
     const chatFile = src.chatText != null;
     const vid = { name: src.name, size: src.size };
@@ -807,6 +827,7 @@
     setEmotes(src.emotesText);
     momentsStart(src, meta);
     video.src = src.url;
+    formatNote(meta);
     // Opened from a time in an AI summary (…#t=seconds): start there.
     const jump = /(?:^#|&)t=(\d+)/.exec(location.hash);
     if (jump) video.addEventListener('loadedmetadata', () => { video.currentTime = Math.min(+jump[1], (video.duration || 1e9) - 1); }, { once: true });

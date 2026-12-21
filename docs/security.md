@@ -111,4 +111,5 @@ Once a day the dashboard asks GitHub's public API for the newest release of the 
 - **Dashboard logins:** **Log out everywhere** on the dashboard. To change the key itself, delete `secret/dashboard_key.txt` and `secret/dashboard_key.hash`; the next cron run creates a new key.
 - **Twitch token:** on twitch.tv → Settings → Security and Privacy, log out of all sessions. Then put a new token in `secret/token_setup.txt`.
 - **Anthropic API key:** **Remove key** on the dashboard, and delete the key in the Claude Console (Settings → API keys).
+- **Twitch clips:** **Disconnect** in Settings > Twitch clips, and on twitch.tv → Settings → Connections. The approval can only make clips; its tokens are in `secret/twitch_clips.enc`, encrypted like the others. While you connect, a one-time code waits in `secret/twitch_clips_setup.json` until the next cron run has used it.
 - **YouTube:** myaccount.google.com → Security → Third-party access → remove your upload app.

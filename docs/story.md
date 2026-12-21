@@ -126,16 +126,30 @@ Three days later Landon noticed that gap repair hadn't filled a single second in
 
 A bigger idea went on the list for later: if the platforms ever make direct recording impossible, record through a real browser on a rented server, the way Landon used to do by hand with a screen recorder.
 
-## In numbers (at 2.3.5)
+## Version 2.4: more to do with a stream (21–22 December)
+
+2.4 began as three things and ended as eight. Landon's own list kept growing while he used the app: choose the quality per streamer, because he had found a channel that streams in 1440p and the recorder only ever got 1080p; ask one question over every stream; and then a twist on that. If the answer is "that hasn't happened yet", why not keep the question and let every new stream answer it? It costs almost nothing, because a new stream is read once for all waiting questions together.
+
+The clips took the most thinking. Landon wanted clips on Twitch without lifting a finger. Twitch allows that only while a stream is live, and decides what's in it: the last seconds before you ask. So there's no time to think, while the good picks after a stream come precisely from having seen all of it. He asked whether a live decision could come close, and the answer became two steps. The recorder notices that something stands out, in the chat it is reading anyway; Claude gets a few seconds, two minutes of chat and one fresh picture to say yes or no. After the stream, with hindsight, it judges its own live choices again.
+
+Two older complaints turned out to have one-line causes. The clip buttons that "did nothing" were rebuilt by the page in the very moment they were pressed. And the missing moments in an old recording were a limit of 50 from version 1.2, made for a YouTube description that had long since got its own.
+
+The disk budget had been waiting since the day a host stopped three conversions in a row. Every job had its own speed limit, and nobody added them up. Now one part of the recorder does: it picks a speed that fits, and once a second it checks what a job really uses and holds it for a moment when a recording or the website needs the room.
+
+For phones Claude had drawn three ways to get around and recommended the tab bar everyone knows. Landon picked the floating one.
+
+A test caught the best mistake of this version: with live clips switched on halfway a stream, perfectly normal chat looked like an explosion, because the recorder didn't know yet what normal was. It now listens for three minutes first.
+
+## In numbers (at 2.4.0)
 
 | | |
 |---|---|
-| From first question to 2.3.5 | about a month (first public release 22 November, 2.3.5 on 21 December) |
-| Releases | 30 (1.0.0 … 1.8.6, 2.0.0 … 2.3.5) |
+| From first question to 2.4.0 | about a month (first public release 22 November, 2.4.0 on 22 December) |
+| Releases | 31 (1.0.0 … 1.8.6, 2.0.0 … 2.4.0) |
 | Commits | about 80 |
 | Code | about 17,900 lines: PHP ~12,900, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
 | Documentation | about 34,000 words: 20 guides, 8 decision records, the changelog and this story |
-| Automated checks | 285 unit checks, 63 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3, 8.4 and 8.5 with every commit, plus static analysis and a weekly check of the real services |
+| Automated checks | 377 unit checks, 81 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3 to 8.6 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
 | Conversation | one long working session of about 270 turns between Landon and Claude |
 

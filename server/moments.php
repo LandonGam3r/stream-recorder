@@ -9,9 +9,11 @@
  *   type 'text'     - a chat message (also raids/subs/system messages) contains value
  *   type 'user'     - a message from user value
  *   type 'burst'    - at least count messages containing value (any message if empty) within window seconds
+ *   'every' (optional): list every hit; without it at most one per minute (a burst always counts once per minute)
  *   type 'category' - the stream's category or title contains value (at the start or after a change)
  */
 
+const MOMENTS_MAX = 2000;   // per rule and recording: only to keep meta.json small
 const MOMENT_TYPES = ['text', 'user', 'burst', 'category', 'speech'];
 
 // Without PHP's mbstring extension: simple stand-ins (case-insensitive for plain letters only).
@@ -65,8 +67,10 @@ function moments_scan(string $dir, array $rules, string $channel): array
     $found = [];
     $add = function (array $r, float $t, string $detail) use (&$found) {
         $id = (string)$r['id'];
-        foreach ($found[$id] ?? [] as $f) if (abs($f[0] - $t) < 60) return; // one per minute per rule
-        if (count($found[$id] ?? []) >= 50) return;
+        $n = count($found[$id] ?? []);
+        if ($n >= MOMENTS_MAX) return;
+        $every = !empty($r['every']) && ($r['type'] ?? '') !== 'burst';
+        if ($n && !$every && abs($found[$id][$n - 1][0] - $t) < 60) return;  // one per minute (hits come in order of time)
         $found[$id][] = [$t, (string)$r['label'], $detail];
     };
     $cut = function (string $s, int $n) { return function_exists('mb_strimwidth') ? mb_strimwidth($s, 0, $n, '…') : substr($s, 0, $n); };
@@ -203,11 +207,16 @@ function moments_chat_detail(string $name, string $text, callable $cut): string
 function moments_description(array $moments): string
 {
     if (!$moments) return '';
+    // A rule with many hits must not push the others out of the description: at most 20 lines each, and 60 in all.
+    $all = count($moments);
+    $per = [];
+    if ($all > 60) $moments = array_values(array_filter($moments, function ($m) use (&$per) { return ($per[$m[1]] = ($per[$m[1]] ?? 0) + 1) <= 20; }));
     $out = "Moments:\n";
     foreach (array_slice($moments, 0, 60) as [$t, $label, $detail]) {
         $detail = moments_unlink((string)$detail);
         $out .= moments_clock((float)$t) . ' ' . $label . ($detail !== '' ? " ($detail)" : '') . "\n";
     }
-    if (count($moments) > 60) $out .= '… and ' . (count($moments) - 60) . " more\n";
+    $shown = min(60, count($moments));
+    if ($all > $shown) $out .= '… and ' . ($all - $shown) . " more\n";
     return $out . "\n";
 }
