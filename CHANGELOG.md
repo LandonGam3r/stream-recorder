@@ -13,7 +13,7 @@ All notable changes to Stream Recorder™. Dates are release dates; versions fol
 - **Ask Claude about every stream,** on the Search page, with links to the moments. A question without an answer can look in every new stream; an alert leads to the moment when it finds one.
 - **Alert when a recording starts** (can be switched off). Alerts about a moment, a clip or a streamer now lead there.
 - **Disk budget:** with your host's limit filled in, all heavy work together stays under 85% of it. One job at a time, a conversion speed that fits the recording, and jobs that step back within seconds when a recording or the website needs the room.
-- **Phones:** one short header row and a floating bar with the pages that hides while you scroll down, larger buttons, settings that fit, and a player whose full-screen button no longer falls off the screen.
+- **Phones:** one short header row and a floating bar with the pages that hides while you scroll down, larger buttons, settings that fit, and a player that puts picture, controls and chat below each other (the chat used to cover the picture).
 - PHP 8.6 is supported and tested.
 
 ### Changed

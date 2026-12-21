@@ -146,11 +146,11 @@ A test caught the best mistake of this version: with live clips switched on half
 |---|---|
 | From first question to 2.4.0 | about a month (first public release 22 November, 2.4.0 on 22 December) |
 | Releases | 31 (1.0.0 … 1.8.6, 2.0.0 … 2.4.0) |
-| Commits | about 80 |
-| Code | about 17,900 lines: PHP ~12,900, the dashboard, player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~1,800 (PC tools) |
-| Documentation | about 34,000 words: 20 guides, 8 decision records, the changelog and this story |
+| Commits | about 90 |
+| Code | about 20,500 lines: PHP ~15,100 (including the dashboard and the tests), player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~2,100 (PC tools) |
+| Documentation | about 38,000 words: 21 guides, 8 decision records, the changelog and this story |
 | Automated checks | 377 unit checks, 81 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3 to 8.6 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
-| Conversation | one long working session of about 270 turns between Landon and Claude |
+| Conversation | one long working session of about 290 turns between Landon and Claude |
 
 This table is updated with every release.

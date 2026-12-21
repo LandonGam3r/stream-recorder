@@ -31,7 +31,7 @@ Each page has its own address (`#streamers`, `#s/name/settings`, `#status` …),
 - **Guides** opens these guides inside the dashboard: pick one at the top; links between them work. They're fetched from GitHub for your version and kept on the server for a day (no internet from the server: read them on GitHub).
 - **Log out** asks first, so a stray click doesn't end your login.
 
-**On a phone** (from 2.4) the header is one short row and the pages are in a floating bar at the bottom: Home, Streamers, Alerts (a yellow dot means new ones), ⋯ for Status, Settings, Guides and Log out, and Search. The bar steps aside while you scroll down and comes back when you scroll up. The thin line above it is a running conversion or upload.
+**On a phone** (from 2.4) the header is one short row and the pages are in a floating bar at the bottom: Home, Streamers, Alerts (a yellow dot means new ones), ⋯ for Status, Settings, Guides and Log out, and Search. The bar steps aside while you scroll down and comes back when you scroll up. The thin line above it is a running conversion or upload. The player shows the picture, its controls and the chat below each other; turn the phone, or go full screen, for a larger picture.
 
 ![On a phone](images/phone.png)
 
@@ -82,6 +82,8 @@ There is no email: the dashboard is the place to look. New alerts stand out on H
 
 On the Search page, **Ask Claude about every stream** answers a question from all your recordings, or one streamer's: "When did she first beat the last boss?". Claude names words to look for, the recorder searches the chat, spoken words, summaries and titles for them, and Claude answers from what it found. Each moment in the answer is a link. It takes a minute or two and costs about a cent or less with Haiku; it needs an API key (Settings > AI).
 
+![Ask Claude about every stream](images/ask-all.png)
+
 **Not found? Look in every new stream.** The question then stays on the list. After each new stream, when its summary is ready, Claude checks that stream for it. When the answer is there, you get an alert that leads to the moment, and the question stops looking; **Keep looking** starts it again. All saved questions go into one request per stream, so ten cost hardly more than one. At most 20 questions look at the same time.
 
 ## Search
@@ -129,6 +131,8 @@ The first time you make a face-cam Short of a streamer, the server takes one pic
 Badges: **Recording**, **Waiting for stream** (on, streamer offline), **Not found** (check the spelling), **Off**, **Stopping…** (switched off, last recording being wrapped up).
 
 ## Settings: Recording
+
+![Recording settings](images/recording.png)
 
 **Quality** for every streamer (each can have its own):
 - **Best, including 1440p and 4K:** Twitch sends more than 1080p only as HEVC (H.265). The recording then is HEVC too. Chrome and Edge play that when the computer's graphics card can; Firefox often can't. The player says so when it can't, and VLC and MPC-HC always play it. A stream without 1440p is recorded in its best quality as usual. [Gap repair](how-it-works.md#gap-repair) leaves holes in an HEVC recording as they are, because pieces of another format can't go into the same MP4.
