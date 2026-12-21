@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.3.4'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.3.5'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -3382,7 +3382,10 @@ function finalize(array $s, string $display, string $chanDir): void
         $summary .= "YouTube:          will be uploaded (private) to account '$yt'" . ($converting ? ' after MP4 conversion' : '')
             . ($scanAsked ? ', after your PC-scan choice (at most ' . SCAN_WAIT_HOURS . ' h)' : '') . "\n";
     }
-    if ($gapsWait) $summary .= "Gap repair:       holes (ad breaks, drops) are filled from Twitch's VOD first, then converted\n";
+    if ($gapsWait) {
+        $gj = json_decode((string)@file_get_contents("$recDir/gaps.json"), true);
+        $summary .= 'Gap repair:       ' . (is_array($gj) && !empty($gj['holes']) ? gaps_describe($gj['holes']) . ' - ' : '') . "filled from Twitch's VOD first, then converted\n";
+    }
     if ($scanAsked) $summary .= "PC scan:          choose Scan or Skip on the dashboard (subtitles, translation, spoken moments)\n";
     // No video (refused, or only seconds): no summary - there's nothing to watch, and it would cost for nothing.
     if ((float)($s['seconds'] ?? 0) < 60) {

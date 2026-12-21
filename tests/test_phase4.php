@@ -44,6 +44,17 @@ same(gaps_new_timeline($meta['timeline'], $fills), [[0, '2026-11-27 19:59:50.000
 $map = chat_mapper(['timeline' => gaps_new_timeline($meta['timeline'], $fills)]);
 same($map(local_ms('2026-11-27 20:02:00')), 130.0, 'chat during the old ad break now has its own place in the video');
 
+// The VOD is dated a few seconds after the stream's start (20 Dec: stream 22:27:54, VOD 22:27:59): the start hole still fits.
+$vs = (int)$holes[0]['from'] + 5;
+same(gaps_vod_range($holes[0], $vs, 3600), [0.0, 5.0], 'start hole beginning 5 s before the VOD: filled from its first second');
+same(gaps_vod_range($holes[1], $vs, 3600), [$holes[1]['from'] - $vs, $holes[1]['to'] - $vs], 'a hole inside the VOD is unchanged');
+same(gaps_vod_range($holes[0], (int)$holes[0]['from'] + 120, 3600), null, 'more than a minute before the VOD: not in it');
+same(gaps_vod_range($holes[0], (int)$holes[0]['to'], 3600), null, 'nothing of it in the VOD');
+same(gaps_vod_range($holes[1], (int)$holes[0]['from'], 50), null, 'after the end of the VOD');
+same(gaps_describe([$holes[0]]), 'start missed (10 s)', 'a late start is named as such');
+same(gaps_describe($holes), 'start missed (10 s) + 2 hole(s) in the stream (ad breaks, drops), 01:45', 'start and holes');
+same(gaps_hole_name($holes[1]), 'at 00:01:40 in the video, 01:40', 'a hole for the log');
+
 $master = "#EXTM3U\n#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"chunked\",NAME=\"1080p60\"\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,VIDEO=\"chunked\"\nhttps://v/chunked/index.m3u8\n"
     . "#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"480p30\",NAME=\"480p\"\n#EXT-X-STREAM-INF:BANDWIDTH=1400000,VIDEO=\"480p30\"\nhttps://v/480p30/index.m3u8\n";
 same(gaps_pick($master, '1080p60 (source)'), 'https://v/chunked/index.m3u8', 'source quality');

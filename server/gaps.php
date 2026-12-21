@@ -17,6 +17,44 @@ const GAPS_MIN_SECONDS   = 4;      // smaller holes are left alone
 const GAPS_START_MAX     = 600;    // a missing start (recorder added late) is filled up to 10 minutes
 const GAPS_WAIT_FOR_VOD  = 3600;   // look for the VOD this long after the stream, then give up
 const GAPS_HOLD_MAX      = 21600;  // never hold the MP4 conversion longer than 6 hours
+const GAPS_VOD_SLACK     = 60;     // Twitch dates the VOD a few seconds after the stream's start: a hole that begins up to this much earlier starts at the VOD's first second
+const GAPS_RETRY         = 300;    // a VOD that can't be opened yet is tried again after 5 minutes (until GAPS_WAIT_FOR_VOD)
+
+/** Where a hole is in the VOD: [from, to] in seconds into the VOD, or null when it isn't in it. */
+function gaps_vod_range(array $h, int $vodStart, float $vodLen): ?array
+{
+    $a = $h['from'] - $vodStart;
+    $b = $h['to'] - $vodStart;
+    if ($a < 0 && $a >= -GAPS_VOD_SLACK) $a = 0.0; // the seconds before the VOD's start don't exist anywhere
+    if ($a < 0 || $b > $vodLen + 1 || $b - $a < 1) return null;
+    return [(float)$a, (float)$b];
+}
+
+/** One line about the holes: "start missed (13 s)", "2 hole(s) in the stream (ad breaks, drops), 00:01:30", or both. */
+function gaps_describe(array $holes): string
+{
+    $out = [];
+    $mid = 0; $midSec = 0.0;
+    foreach ($holes as $h) {
+        $sec = $h['to'] - $h['from'];
+        if ($h['after'] < 0) $out[] = sprintf('start missed (%s)', gaps_len($sec));
+        else { $mid++; $midSec += $sec; }
+    }
+    if ($mid) $out[] = sprintf('%d hole(s) in the stream (ad breaks, drops), %s', $mid, gaps_len($midSec));
+    return implode(' + ', $out);
+}
+
+function gaps_len(float $sec): string
+{
+    $sec = (int)round($sec);
+    return $sec < 60 ? "$sec s" : gmdate($sec < 3600 ? 'i:s' : 'H:i:s', $sec);
+}
+
+/** A hole for the log: "start of the stream, 13 s" or "at 01:02:03 in the video, 45 s". */
+function gaps_hole_name(array $h): string
+{
+    return ($h['after'] < 0 ? 'start of the stream' : 'at ' . gmdate('H:i:s', (int)$h['at']) . ' in the video') . ', ' . gaps_len($h['to'] - $h['from']);
+}
 
 /**
  * Holes between the recorded parts, from meta.json: [['after' => part index (-1 = before the first),
@@ -83,7 +121,7 @@ function gaps_after_stream(string $dir): bool
     }
     $total = array_sum(array_map(function ($h) { return $h['to'] - $h['from']; }, $holes));
     file_put_contents("$dir/gaps.json", json_encode(['state' => 'pending', 'created' => time(), 'holes' => $holes, 'missing' => round($total)]));
-    logmsg(sprintf('Gap repair: %d hole(s), %s missing in total (ad breaks, drops) - filling them from the VOD before the MP4 conversion', count($holes), gmdate('H:i:s', (int)$total)));
+    logmsg('Gap repair: ' . gaps_describe($holes) . ' - filling from the VOD before the MP4 conversion');
     return true;
 }
 
@@ -142,9 +180,21 @@ function gaps_work(string $dir, array $g, float $deadline): void
         $g['state'] = 'working';
         logmsg("Gap repair: using VOD {$vod['id']} (started " . date('H:i:s', $vod['start']) . ')');
     }
-    // 2. Its playlist, in the quality that was recorded.
-    $segs = gaps_vod_segments((string)$g['vod']['id'], (string)($meta['quality'] ?? ''));
-    if ($segs === null) { $end('skipped', 'could not open the VOD (subscribers only?) - the holes stay'); return; }
+    // 2. Its playlist, in the quality that was recorded. Right after a long stream Twitch may still be finishing
+    //    the VOD, so a failure is tried again every few minutes for an hour, with Twitch's actual answer logged.
+    if (!empty($g['open_tried']) && time() - (int)$g['open_tried'] < GAPS_RETRY) return;
+    $why = '';
+    $segs = gaps_vod_segments((string)$g['vod']['id'], (string)($meta['quality'] ?? ''), $why);
+    if ($segs === null) {
+        $g['open_tries'] = (int)($g['open_tries'] ?? 0) + 1;
+        $g['open_tried'] = time();
+        $g['open_error'] = $why;
+        if (time() - (int)$g['created'] > GAPS_WAIT_FOR_VOD) { $end('skipped', "could not open the VOD after {$g['open_tries']} tries ($why) - the holes stay"); return; }
+        $g['note'] = "could not open the VOD yet ($why) - trying again";
+        gaps_save($dir, $g);
+        if ($g['open_tries'] === 1) logmsg("Gap repair: could not open the VOD yet ($why) - trying again every 5 minutes for up to an hour");
+        return;
+    }
     $vodLen = $segs ? end($segs)['to'] : 0;
     if (function_exists('disk_low') && disk_low()[1]) { $g['note'] = 'waiting for free disk space'; gaps_save($dir, $g); return; }
     // 3. Fill the holes one by one.
@@ -152,9 +202,10 @@ function gaps_work(string $dir, array $g, float $deadline): void
     foreach ($g['holes'] as $k => &$h) {
         if (isset($h['done'])) continue;
         if (microtime(true) > $deadline) { gaps_save($dir, $g); return; }
-        $a = $h['from'] - $g['vod']['start'];
-        $b = $h['to'] - $g['vod']['start'];
-        if ($a < 0 || $b > $vodLen + 1 || $b <= $a) { $h['done'] = 'not in the VOD'; continue; }
+        $range = gaps_vod_range($h, (int)$g['vod']['start'], $vodLen);
+        if (!$range) { $h['done'] = 'not in the VOD'; continue; }
+        [$a, $b] = $range;
+        if ($a > $h['from'] - $g['vod']['start']) $h['from'] = $g['vod']['start'] + $a; // starts at the VOD's first second
         $need = array_values(array_filter($segs, function ($s) use ($a, $b) { return $s['to'] > $a && $s['from'] < $b; }));
         $tmp = "$dir/gapwork/hole$k.ts";
         $out = fopen($tmp, 'wb');
@@ -188,6 +239,7 @@ function gaps_work(string $dir, array $g, float $deadline): void
     $fills = array_values(array_filter($g['holes'], function ($h) { return ($h['done'] ?? '') === 'filled' && !empty($h['seconds']); }));
     if ($fills) gaps_apply($dir, $meta, $fills);
     $added = array_sum(array_column($fills, 'seconds'));
+    foreach ($g['holes'] as $h) logmsg('Gap repair: ' . gaps_hole_name($h) . ': ' . ($h['done'] ?? 'not handled'));
     $end('done', sprintf('%d of %d hole(s) filled from the VOD, %s added', count($fills), count($g['holes']), gmdate('H:i:s', (int)round($added))));
     $g['added'] = round($added);
     gaps_save($dir, $g);
@@ -242,20 +294,21 @@ function gaps_find_vod(string $login, int $started): ?array
 }
 
 /** The VOD's segments in the recorded quality: [['url', 'from', 'to'], ...] (seconds into the VOD), or null. */
-function gaps_vod_segments(string $id, string $quality): ?array
+function gaps_vod_segments(string $id, string $quality, string &$why = ''): ?array
 {
+    $why = '';
     $tok = gql('query($id: ID!) { videoPlaybackAccessToken(id: $id, params: {platform: "web", playerBackend: "mediaplayer", playerType: "site"}) { value signature } }',
         ['id' => $id], use_twitch_auth())['videoPlaybackAccessToken'] ?? null;
-    if (!$tok) return null;
+    if (!$tok) { $why = 'Twitch gave no access token for it'; return null; }
     $q = http_build_query(['sig' => $tok['signature'], 'token' => $tok['value'], 'allow_source' => 'true', 'allow_audio_only' => 'true',
         'player' => 'twitchweb', 'playlist_include_framerate' => 'true', 'p' => random_int(100000, 999999)]);
     $code = 0;
     $master = http_get(twitch_url("https://usher.ttvnw.net/vod/$id.m3u8?$q"), 15, $code);
-    if ($master === null || $code !== 200) return null;
+    if ($master === null || $code !== 200) { $why = $code ? "VOD list: HTTP $code" . ($code === 403 ? ', access refused' : '') : 'VOD list: no answer'; return null; }
     $url = gaps_pick($master, $quality);
-    if (!$url) return null;
+    if (!$url) { $why = 'no video quality in the VOD list'; return null; }
     $pl = http_get($url, 15, $code);
-    if ($pl === null || $code !== 200) return null;
+    if ($pl === null || $code !== 200) { $why = $code ? "VOD playlist: HTTP $code" : 'VOD playlist: no answer'; return null; }
     $base = substr($url, 0, (int)strrpos(strtok($url, '?'), '/') + 1);
     $out = [];
     $t = 0.0;
