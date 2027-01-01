@@ -1,7 +1,7 @@
 # Stream Recorder™ in Docker: the recorder (every minute, like cron) and the dashboard in one container.
 # Build and start from the repository folder:  docker compose -f docker/compose.yaml up -d --build
 # Everything you keep (settings, keys, recordings) lives in the /data volume; see docker/README.md.
-FROM php:8.3-cli-bookworm
+FROM php:8.6-cli-bookworm
 
 # ffmpeg (MP4, clips, thumbnails, gap repair), GD with FreeType and a font (thumbnail text), tini (stops cleanly).
 RUN set -eux; \
