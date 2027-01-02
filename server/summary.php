@@ -16,11 +16,12 @@ if (!defined('SUMMARY_API_BASE')) define('SUMMARY_API_BASE', 'https://api.anthro
 define('SUMMARY_API', SUMMARY_API_BASE . '/v1/messages/batches');
 const SUMMARY_API_VERSION  = '2026-10-21';
 const SUMMARY_DEFAULT_MODEL = 'claude-haiku-5-5';
-// Batch prices in USD per million tokens (half the normal price), as listed on 26 Nov 2026 - only for the
-// cost shown on the dashboard. [input, output] for prompts up to 100,000 tokens, then above that (Haiku).
+// Batch prices in USD per million tokens (half the normal price), as listed on 2 Jan 2027 - only for the
+// cost shown on the dashboard. 'next': replaced by a newer model (kept here for the cost of older summaries). [input, output] for prompts up to 100,000 tokens, then above that (Haiku).
 const SUMMARY_MODELS = [
     'claude-haiku-5-5'  => ['name' => 'Claude Haiku 5.5', 'price' => [[0.05, 0.25], [0.25, 1.25]], 'tier' => 100000],
-    'claude-sonnet-5-5' => ['name' => 'Claude Sonnet 5.5', 'price' => [[1.0, 5.0], [1.0, 5.0]], 'tier' => 0],
+    'claude-sonnet-5-6' => ['name' => 'Claude Sonnet 5.6', 'price' => [[1.0, 5.0], [1.0, 5.0]], 'tier' => 0],
+    'claude-sonnet-5-5' => ['name' => 'Claude Sonnet 5.5', 'price' => [[1.0, 5.0], [1.0, 5.0]], 'tier' => 0, 'next' => 'claude-sonnet-5-6'],
 ];
 const SUMMARY_MAX_PROMPT_TOKENS = 170000; // estimate; leaves room in the model's context window
 const SUMMARY_FRAME_WIDTH  = 768;
@@ -33,6 +34,7 @@ function summary_settings(string $base): array
 {
     $s = json_decode((string)@file_get_contents("$base/summary_settings.json"), true) ?: [];
     $model = (string)($s['model'] ?? SUMMARY_DEFAULT_MODEL);
+    $model = (string)(SUMMARY_MODELS[$model]['next'] ?? $model);
     return [
         'auto'     => array_key_exists('auto', $s) ? (bool)$s['auto'] : true,
         'pictures' => array_key_exists('pictures', $s) ? (bool)$s['pictures'] : true,
@@ -194,7 +196,8 @@ function process_summaries(): void
             if (empty($meta['stream_ended']) && time() - (int)@filemtime("$dir/meta.json") < 3600) { summary_note($dir, 'waits until the stream has ended'); continue; }
             if (isset($convertQ[$dir])) { summary_note($dir, 'waits for the MP4 conversion'); continue; }
             if (function_exists('scan_holds_upload') && scan_holds_upload($dir)) { summary_note($dir, 'waits for the PC scan (or Skip)'); continue; }
-            if ($state === 'queued' && $set['pictures'] && function_exists('load_busy') && ($b = load_busy()) !== null) { summary_note($dir, "waits for another job ($b) to finish"); continue; }
+            // The pictures take about a minute and read little: they don't wait for a conversion or sound job of an hour or
+            // more (the disk budget holds them back together), or the upload would go ahead without the summary.
             if ($state === 'queued' && $set['pictures'] && summary_start_frames($dir, $meta)) continue;
             if ($state === 'pictures' && !summary_frames_done($dir)) continue;
             if ($sentOne) continue; // one upload of material per run

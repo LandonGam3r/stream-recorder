@@ -1363,6 +1363,21 @@
   const KIND = { bookmark: 'Bookmark', moment: 'Moment', raid: 'Raid', gift: 'Gift subs', title: 'Title', peak: 'Most viewers', busy: 'Busy chat' };
   if (PS && PS.text_url) { const a = document.getElementById('textLink'); a.href = PS.text_url; a.target = '_blank'; a.rel = 'noopener'; a.style.display = ''; }
 
+  /* A raid, gift or title change that one of your rules also found, and a message that several rules found, are one line:
+     the rules' labels go in front of it. */
+  function mergeMoments(list) {
+    const plain = s => String(s || '').split('[link]')[0].replace(/…$/, '').trim().toLowerCase();
+    const out = list.filter(e => e.kind !== 'moment'), own = out.filter(e => ['raid', 'gift', 'title'].includes(e.kind));
+    const put = (e, rule) => { e.rules = e.rules || []; if (rule && !e.rules.includes(rule)) e.rules.push(rule); };
+    for (const m of list) {
+      if (m.kind !== 'moment') continue;
+      const d = plain(m.detail);
+      const same = d && (own.find(e => Math.abs(e.t - m.t) <= 2 && plain(e.text || e.label).includes(d)) || out.find(e => e.kind === 'moment' && Math.abs(e.t - m.t) <= 1 && plain(e.detail) === d));
+      if (same) { same.text = same.text || same.label; put(same, m.rule); } else { const e = Object.assign({}, m); put(e, m.rule); out.push(e); }
+    }
+    for (const e of out) if (e.rules) e.label = e.rules.join(', ') + (e.kind === 'moment' ? (e.detail ? ' - ' + e.detail : '') : ' - ' + e.text);
+    return out;
+  }
   function momentsStart(src, meta) {
     viewerPts = [];
     (src.viewersText || '').split(/\r?\n/).forEach(l => { const m = /^(\d+) (\d+)/.exec(l); if (m) viewerPts.push([+m[1], +m[2]]); });
@@ -1377,7 +1392,7 @@
       else { const g = /\bgift(?:ing|ed)?\s+(\d+)\b/i.exec(m.text); if (g && +g[1] >= 5) base.push({ t: m.t, kind: 'gift', label: m.text, chat: true }); }
     });
     // Found by your YouTube moment rules (chat words, bursts, spoken words), as in the YouTube description.
-    (meta.moments || []).forEach(m => { if (Array.isArray(m) && isFinite(m[0])) base.push({ t: +m[0], kind: 'moment', label: String(m[1] || '') + (m[2] ? ' - ' + String(m[2]) : '') }); });
+    (meta.moments || []).forEach(m => { if (Array.isArray(m) && isFinite(m[0])) base.push({ t: +m[0], kind: 'moment', rule: String(m[1] || ''), detail: String(m[2] || ''), label: '' }); });
     if (viewerPts.length) {
       const top = viewerPts.reduce((a, b) => b[1] > a[1] ? b : a);
       if (top[1] > 0) base.push({ t: top[0], kind: 'peak', label: top[1].toLocaleString() + ' viewers' });
@@ -1393,7 +1408,7 @@
       });
       picked.forEach(k => base.push({ t: k * 60, kind: 'busy', label: per.get(k) + ' chat messages in this minute', chat: true }));
     }
-    momentsStart.base = base;
+    momentsStart.base = mergeMoments(base);
     // Bookmarks: on the server (opened from the dashboard), else on this PC.
     bmLocalKey = 'stream-player-bookmarks:' + (meta.video_start || src.name + src.size);
     if (BM) bookmarks = (BM.list || []).slice();

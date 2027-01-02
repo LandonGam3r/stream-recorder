@@ -294,6 +294,7 @@ function kick_centrifugo_frame(array &$chat, string $payload, array &$out): void
             ws_send($chat, json_encode(['subscribe' => ['channel' => 'chatrooms.' . $chat['room'] . '.v2'], 'id' => 2]));
             continue;
         }
+        if (($f['id'] ?? 0) === 2) $chat['joined'] = true;                     // subscribed: messages come from now on
         $pub = $f['push']['pub']['data'] ?? $f['pub']['data'] ?? null;
         if (!is_array($pub)) continue;
         $ev = (string)($pub['event'] ?? $pub['name'] ?? '');
@@ -316,6 +317,7 @@ function kick_chat_frame(array &$chat, string $payload, array &$out): void
         ws_send($chat, json_encode(['event' => 'pusher:subscribe', 'data' => ['auth' => '', 'channel' => 'chatrooms.' . $chat['room'] . '.v2']]));
         return;
     }
+    if ($ev === 'pusher_internal:subscription_succeeded') { $chat['joined'] = true; return; }
     if ($ev === 'pusher:ping') { ws_send($chat, json_encode(['event' => 'pusher:pong', 'data' => (object)[]])); return; }
     if ($ev === 'pusher:error') {
         $err = is_string($e['data'] ?? null) ? json_decode($e['data'], true) : ($e['data'] ?? []);

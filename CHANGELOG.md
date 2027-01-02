@@ -2,6 +2,20 @@
 
 All notable changes to Stream Recorder™. Dates are release dates; versions follow [semantic versioning](https://semver.org/).
 
+## [2.4.1] - 2027-01-02
+
+### Added
+- **Load log:** one line a minute for about two weeks with the average and highest disk use, what caused it and how long a job was held back. The Disk IO card shows the highest 5 seconds of the last day, how many minutes went over the limit, and the download link.
+- **Claude Sonnet 5.6** takes the place of Sonnet 5.5 for the AI tools, at the same price. If you had chosen Sonnet 5.5, you get 5.6 by itself.
+
+### Fixed
+- **A few chat messages were missing.** The recorder changes to a fresh run about once a minute. The new run said it was ready before the chat room had let it in, so anything said in that moment was lost. It now waits for the room's confirmation. Messages that arrive right before a connection closes are no longer thrown away, and a lost connection is restored at once instead of after up to 30 seconds.
+- **Gap repair failed on VODs in Twitch's newer format.** Their pieces need a header that was left out, so every hole ended as "cutting failed". Fills now also get the format and time scale of the recording they go into, without which the whole MP4 could be damaged.
+- **Gap repair gave up on a VOD that wasn't complete yet,** and on muted parts of a VOD. Both now work, and the log gives the exact reason when a hole can't be filled, also when the VOD itself starts later than the hole.
+- **The AI summary could wait hours for another recording's conversion or sound job** before it took its pictures, a job of about a minute. It no longer waits.
+- **No YouTube thumbnail when the AI summary took long.** The thumbnail is now set afterwards when the video was uploaded first. Time the summary spends waiting for another job no longer counts towards the 2 hours the upload waits for it (6 hours at most).
+- **Moments listed twice.** A raid, gift or title change that one of your rules also finds, and a message that several rules find, are now one line with the rules' labels in front.
+
 ## [2.4.0] - 2026-12-22
 
 ### Added

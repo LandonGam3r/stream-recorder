@@ -35,7 +35,7 @@ Within a minute the recorder encrypts the key into `secret/anthropic.enc`, the s
 - **Length:** Claude may write up to 16,000 tokens (about 40 pages of text; a summary is usually far shorter). Only what it writes is paid for.
 - **Model:**
   - **Claude Haiku 5.5** (default): cheapest.
-  - **Claude Sonnet 5.5**: writes better, and costs about 20 times as much (still around 10–20 cents per stream).
+  - **Claude Sonnet 5.6**: writes better, and costs about 20 times as much (still around 10–20 cents per stream).
 
 Any recording can also be summarised by hand: **Summarize** at the recording, or **Summarize again** under an existing summary.
 
@@ -61,7 +61,7 @@ The cost of each summary is shown under it, and the card shows the total. Prices
 | Model | Input | Output |
 |---|---|---|
 | Claude Haiku 5.5 | $0.05 (prompts up to 100,000 tokens), $0.25 above | $0.25, $1.25 above |
-| Claude Sonnet 5.5 | $1 | $5 |
+| Claude Sonnet 5.6 | $1 | $5 |
 
 The real charge is on your Console's usage page.
 

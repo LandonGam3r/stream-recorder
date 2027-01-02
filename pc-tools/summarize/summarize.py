@@ -57,10 +57,10 @@ CONFIG_FILE = HERE / "config.json"
 API_BASE = os.environ.get("SUMMARIZE_TEST_BASE", "https://api.anthropic.com")  # changed only by tests
 API_VERSION = "2026-10-21"
 KEYRING_SERVICE, KEYRING_USER = "Stream Recorder AI summary", "anthropic-api-key"
-# Standard (not batch) prices in USD per million tokens, Nov 2026 - only for the cost shown.
+# Standard (not batch) prices in USD per million tokens, Jan 2027 - only for the cost shown.
 MODELS = {
     "haiku":  {"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "price": [(0.10, 0.50), (0.50, 2.50)], "tier": 100000},
-    "sonnet": {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "price": [(2.0, 10.0), (2.0, 10.0)], "tier": 0},
+    "sonnet": {"id": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6", "price": [(2.0, 10.0), (2.0, 10.0)], "tier": 0},
 }
 DEFAULT_CONFIG = {
     "model": "haiku",          # haiku (cheapest) or sonnet (better writing, ~20x the price)

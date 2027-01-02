@@ -201,36 +201,55 @@ function gaps_work(string $dir, array $g, float $deadline): void
     }
     $vodLen = $segs ? end($segs)['to'] : 0;
     if (function_exists('disk_low') && disk_low()[1]) { $g['note'] = 'waiting for free disk space'; gaps_save($dir, $g); return; }
+    // Still being finished by Twitch: the end of the stream isn't in it yet. Try again later instead of giving those holes up.
+    $last = max(array_merge([0.0], array_map(function ($h) use ($g) { return isset($h['done']) ? 0.0 : $h['to'] - $g['vod']['start']; }, $g['holes'])));
+    if ($last > $vodLen + 1 && time() - (int)$g['created'] < GAPS_WAIT_FOR_VOD) {
+        $g['open_tried'] = time();
+        $g['note'] = 'the VOD isn\'t complete yet - trying again';
+        if (empty($g['short_noted'])) { $g['short_noted'] = true; logmsg('Gap repair: the VOD isn\'t complete yet (' . gaps_len($vodLen) . ') - trying again every 5 minutes for up to an hour'); }
+        gaps_save($dir, $g);
+        return;
+    }
     // 3. Fill the holes one by one.
     @mkdir("$dir/gapwork", 0755, true);
     foreach ($g['holes'] as $k => &$h) {
         if (isset($h['done'])) continue;
         if (microtime(true) > $deadline) { gaps_save($dir, $g); return; }
         $range = gaps_vod_range($h, (int)$g['vod']['start'], $vodLen);
-        if (!$range) { $h['done'] = 'not in the VOD'; continue; }
+        if (!$range) { $h['done'] = $h['to'] - $g['vod']['start'] < 1 ? 'can\'t be filled: Twitch\'s VOD starts after it, so nobody has these seconds' : 'not in the VOD'; continue; }
         [$a, $b] = $range;
         if ($a > $h['from'] - $g['vod']['start']) $h['from'] = $g['vod']['start'] + $a; // starts at the VOD's first second
         $need = array_values(array_filter($segs, function ($s) use ($a, $b) { return $s['to'] > $a && $s['from'] < $b; }));
         $tmp = "$dir/gapwork/hole$k.ts";
         $out = fopen($tmp, 'wb');
         $ok = $need && $out;
+        $err = $need ? '' : 'nothing of it in the VOD\'s list';
+        $init = '';   // VODs in the MP4 piece format: every run of pieces needs the header they belong to in front
         foreach ($need as $s) {
-            $code = 0;
-            $data = $ok ? http_get($s['url'], 30, $code) : null;
-            if ($data === null || $code !== 200) { $ok = false; break; }
+            if (!$ok) break;
+            if (($s['init'] ?? '') !== $init) {
+                $init = (string)$s['init'];
+                $data = gaps_piece($init, $err);
+                if ($data === null) { $ok = false; break; }
+                fwrite($out, $data);
+            }
+            $data = gaps_piece($s['url'], $err);
+            if ($data === null) { $ok = false; break; }
             fwrite($out, $data);
         }
         if ($out) fclose($out);
-        if (!$ok) { @unlink($tmp); $h['tries'] = ($h['tries'] ?? 0) + 1; if ($h['tries'] >= 3) $h['done'] = 'download failed'; gaps_save($dir, $g); return; }
+        if (!$ok) { @unlink($tmp); $h['tries'] = ($h['tries'] ?? 0) + 1; if ($h['tries'] >= 3) $h['done'] = "download failed ($err)"; gaps_save($dir, $g); return; }
         // Cut out exactly the missing part (at the nearest keyframe: Twitch has one every 2 seconds).
         // Named after the part before the hole, so it sorts right after it (001.ts, 001_fill.ts, 002.ts).
         $name = $h['after'] < 0 ? '000_fill.ts' : sprintf('%03d_fill.ts', $h['after'] + gaps_first_part($dir));
         $dest = "$dir/parts/$name";
         $rel = max(0, $a - $need[0]['from']);
-        @exec(escapeshellarg($ff) . ' -nostdin -hide_banner -loglevel error -y -ss ' . sprintf('%.3f', $rel) . ' -i ' . escapeshellarg($tmp)
-            . ' -t ' . sprintf('%.3f', $b - $a) . ' -map 0:v? -map 0:a? -c copy -f mpegts ' . escapeshellarg("$dest.tmp") . ' 2>&1', $o, $rc);
+        $o = [];
+        @exec(gaps_cut_command($ff, $tmp, $rel, $b - $a, "$dest.tmp", gaps_mp4_scales($dir)) . ' 2>&1', $o, $rc);
         @unlink($tmp);
-        if ($rc !== 0 || !is_file("$dest.tmp") || filesize("$dest.tmp") < 1000) { @unlink("$dest.tmp"); $h['done'] = 'cutting failed'; continue; }
+        if ($rc !== 0 || !is_file("$dest.tmp") || filesize("$dest.tmp") < 1000) { @unlink("$dest.tmp"); $h['done'] = 'cutting failed' . ($o ? ' (' . clean_text(mb_substr(trim((string)end($o)), 0, 150)) . ')' : ''); continue; }
+        $want = gaps_mp4_scales($dir);
+        if ($want !== null && gaps_time_scales((string)file_get_contents("$dest.tmp", false, null, 0, 262144)) !== $want) { @unlink("$dest.tmp"); $h['done'] = 'the VOD\'s pieces don\'t fit this recording (other time scale)'; continue; }
         rename("$dest.tmp", $dest);
         $h['done'] = 'filled';
         $h['file'] = $name;
@@ -247,6 +266,54 @@ function gaps_work(string $dir, array $g, float $deadline): void
     $end('done', sprintf('%d of %d hole(s) filled from the VOD, %s added', count($fills), count($g['holes']), gmdate('H:i:s', (int)round($added))));
     $g['added'] = round($added);
     gaps_save($dir, $g);
+}
+
+/** One piece of the VOD, or null with the reason in $err. Muted parts of a VOD are listed under an address that is refused; the muted one works. */
+function gaps_piece(string $url, string &$err): ?string
+{
+    foreach (array_unique([$url, str_replace('-unmuted.', '-muted.', $url)]) as $u) {
+        $code = 0;
+        $data = http_get($u, 30, $code);
+        if ($data !== null && $code === 200) return $data;
+        $err = $code ? "HTTP $code" : 'no answer';
+    }
+    return null;
+}
+
+/**
+ * How the fills of this recording must be made: null for MPEG-TS, or the time scales of its MP4 pieces
+ * (['video' => ticks per second, 'audio' => ...]). ffmpeg joins parts without converting them, so a fill of
+ * the other kind, or with another time scale, would scramble the whole MP4.
+ */
+function gaps_mp4_scales(string $dir): ?array
+{
+    foreach (video_sources($dir) as $p) {
+        if (strpos($p, '_fill') !== false) continue;
+        return part_is_fmp4($p) ? gaps_time_scales((string)@file_get_contents($p, false, null, 0, 262144)) : null;
+    }
+    return null;
+}
+
+/** The time scale of the picture and the sound from an MP4 header (each track's mdhd box, followed by its hdlr box). */
+function gaps_time_scales(string $head): array
+{
+    $out = ['video' => 0, 'audio' => 0];
+    for ($p = 0; ($p = strpos($head, 'mdhd', $p)) !== false; $p += 4) {
+        $v1 = ord($head[$p + 4] ?? "\0") === 1;                       // version 1 has 64-bit dates
+        $ts = substr($head, $p + ($v1 ? 24 : 16), 4);
+        $h = strpos($head, 'hdlr', $p);
+        if ($h === false || strlen($ts) < 4) break;
+        $kind = ['vide' => 'video', 'soun' => 'audio'][substr($head, $h + 12, 4)] ?? null;
+        if ($kind && !$out[$kind]) $out[$kind] = unpack('N', $ts)[1];
+    }
+    return $out;
+}
+
+function gaps_cut_command(string $ff, string $in, float $from, float $len, string $out, ?array $mp4): string
+{
+    return escapeshellarg($ff) . ' -nostdin -hide_banner -loglevel error -y -ss ' . sprintf('%.3f', $from) . ' -i ' . escapeshellarg($in)
+        . ' -t ' . sprintf('%.3f', $len) . ' -map 0:v? -map 0:a? -c copy '
+        . ($mp4 ? ($mp4['video'] ? '-video_track_timescale ' . (int)$mp4['video'] . ' ' : '') . '-movflags frag_keyframe+delay_moov+default_base_moof -bsf:a aac_adtstoasc -f mp4 ' : '-f mpegts ') . escapeshellarg($out);
 }
 
 /** The number of the first part (normally 1). */
@@ -313,15 +380,24 @@ function gaps_vod_segments(string $id, string $quality, string &$why = ''): ?arr
     if (!$url) { $why = 'no video quality in the VOD list'; return null; }
     $pl = http_get($url, 15, $code);
     if ($pl === null || $code !== 200) { $why = $code ? "VOD playlist: HTTP $code" : 'VOD playlist: no answer'; return null; }
+    return gaps_parse_playlist($pl, $url);
+}
+
+/** A VOD playlist as [['url', 'from', 'to', 'init' => address of the MP4 header ('' for MPEG-TS)], ...]. */
+function gaps_parse_playlist(string $pl, string $url): array
+{
     $base = substr($url, 0, (int)strrpos(strtok($url, '?'), '/') + 1);
+    $abs = function (string $u) use ($base): string { return preg_match('#^https?://#', $u) ? $u : $base . $u; };
+    $init = '';
     $out = [];
     $t = 0.0;
     $dur = 0.0;
     foreach (preg_split('/\r?\n/', $pl) as $l) {
         $l = trim($l);
         if (strpos($l, '#EXTINF:') === 0) $dur = (float)substr($l, 8);
+        elseif (strpos($l, '#EXT-X-MAP:') === 0 && preg_match('/URI="([^"]+)"/', $l, $m)) $init = $abs($m[1]);
         elseif ($l !== '' && $l[0] !== '#') {
-            $out[] = ['url' => preg_match('#^https?://#', $l) ? $l : $base . $l, 'from' => $t, 'to' => $t + $dur];
+            $out[] = ['url' => $abs($l), 'from' => $t, 'to' => $t + $dur, 'init' => $init];
             $t += $dur;
         }
     }

@@ -103,7 +103,7 @@ server/
   speech-lib/<version>/      pinned copy of the PC scan's speech library + manifest.json (checksums)
   recordings/
     .notifications.json      alerts
-    .io_history.json         IO graph data (24 h, per minute)
+    .io_history.json         IO graph data (24 h, per minute); .load_log.csv: the load log (about two weeks)
     .convert_queue.json, .upload_queue.json, .system.log, .settings.json
     .digests/                weekly digests; .asks.json: questions over all recordings
     <streamer>/
