@@ -54,6 +54,9 @@ Start with the dashboard: the **Cron** chip, the **Alerts**, and each streamer's
 **A recording is black or doesn't play in the browser, only the sound does**
 - It was recorded in 1440p or 4K, which Twitch sends as HEVC. Use Chrome or Edge on a computer whose graphics card supports it (on Windows also install *HEVC Video Extensions* from the Microsoft Store), or download it and play it in VLC or MPC-HC. To get recordings that play everywhere, choose *Best that plays everywhere* for the streamer.
 
+**A few chat messages are missing from a recording** (before 2.4.1)
+- At every change from one run to the next (about once a minute), what was said in the moment the new run was still entering the chat room got lost. 2.4.1 hands over only once the room has confirmed it. Messages already missing can't come back by themselves.
+
 **No Twitch clips are made**
 - The streamer's Clips tab shows moments it looked at but didn't clip, with the reason, and the streamer's log has a line per attempt (`Live clip: ...`).
 - *Twitch does not let you clip here*: the streamer switched clips off, or keeps them for followers or subscribers.

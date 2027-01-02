@@ -40,7 +40,7 @@ try {
     $check(strpos($csp, "default-src 'none'") !== false && strpos($csp, "frame-ancestors 'none'") !== false && strpos($csp, "script-src 'nonce-") !== false, 'strict content security policy');
     $check(($h['x-frame-options'][0] ?? '') === 'DENY' && ($h['x-content-type-options'][0] ?? '') === 'nosniff' && ($h['referrer-policy'][0] ?? '') === 'no-referrer', 'security headers');
     foreach (['/?api=1' => 401, '/?search=1&q=hello' => 404, '/?ch=somestreamer&file=2026-11-27_200000_1&name=chat.txt' => 404,
-        '/?ch=somestreamer&text=2026-11-27_200000_1' => 200, '/?log=_system' => 404] as $u => $want) {
+        '/?ch=somestreamer&text=2026-11-27_200000_1' => 200, '/?log=_system' => 404, '/?loadlog=1' => 404] as $u => $want) {
         [$c, , $b] = req($port, 'GET', $u);
         $check($c === $want && strpos($b, 'alice') === false, "logged out: $u gives $want and nothing of the recording (got $c)");
     }

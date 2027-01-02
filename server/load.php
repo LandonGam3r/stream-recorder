@@ -138,6 +138,60 @@ function load_pause(float $bytes, float $took): float
     return max(0.0, min(30.0, $bytes / 1048576 / max(0.5, $room) - $took));
 }
 
+// ------------------------------------------------------------------ the load log
+
+const LOAD_LOG_HEAD = 'time,limit,budget,average,highest_5s,highest_recording,highest_jobs,highest_other,job,job_may_use,job_held_s,over_limit_s';
+
+/**
+ * One line for recordings/.load_log.csv, from about a minute of samples ([bytes of each kind, 'dt' seconds]), in MB/s.
+ * $load: what load_tick() knows (the job, what it may use, seconds it was held).
+ */
+function load_log_line(int $at, array $samples, float $limit, ?float $budget, array $load): ?string
+{
+    $sum = 0.0; $sec = 0.0; $over = 0.0; $top = null;
+    foreach ($samples as $s) {
+        $dt = max(0.5, (float)$s['dt']);
+        $v = array_map(function ($k) use ($s, $dt) { return $s[$k] / 1048576 / $dt; }, ['record', 'convert', 'other']);
+        $all = array_sum($v);
+        $sum += $all * $dt; $sec += $dt;
+        if ($limit > 0 && $all > $limit) $over += $dt;
+        if ($top === null || $all > $top[0]) $top = [$all, $v];
+    }
+    if ($top === null) return null;
+    $n = function ($x) { return $x === null ? '' : number_format((float)$x, 2, '.', ''); };
+    return implode(',', [date('Y-m-d H:i', $at), $n($limit), $n($budget), $n($sum / $sec), $n($top[0]), $n($top[1][0]), $n($top[1][1]), $n($top[1][2]),
+        implode('+', $load['kinds'] ?? []), $n($load['allow'] ?? null), (string)round($load['held'] ?? 0), (string)round($over)]);
+}
+
+/** Adds a line; about two weeks are kept. */
+function load_log_add(string $file, string $line): void
+{
+    clearstatcache(true, $file);
+    if (is_file($file) && filesize($file) > 2000000) {
+        $keep = (string)file_get_contents($file, false, null, filesize($file) - 1400000);
+        file_put_contents("$file.tmp", LOAD_LOG_HEAD . "\n" . substr($keep, (int)strpos($keep, "\n") + 1));
+        rename("$file.tmp", $file);
+    }
+    if (!is_file($file)) $line = LOAD_LOG_HEAD . "\n" . $line;
+    @file_put_contents($file, $line . "\n", FILE_APPEND | LOCK_EX);
+}
+
+/** For the dashboard: minutes measured since $since, how many went over the limit, and the highest 5 seconds. */
+function load_log_summary(string $file, int $since): ?array
+{
+    if (!is_file($file)) return null;
+    $tail = (string)@file_get_contents($file, false, null, max(0, (int)filesize($file) - 160000));
+    $out = ['minutes' => 0, 'over' => 0, 'peak' => 0.0, 'peak_at' => 0];
+    foreach (explode("\n", $tail) as $l) {
+        $c = explode(',', $l);
+        if (count($c) < 12 || !($t = strtotime($c[0])) || $t < $since) continue;
+        $out['minutes']++;
+        if ((int)$c[11] > 0) $out['over']++;
+        if ((float)$c[4] > $out['peak']) { $out['peak'] = (float)$c[4]; $out['peak_at'] = $t; }
+    }
+    return $out;
+}
+
 // ------------------------------------------------------------------ holding jobs back (in the IO sampler)
 
 /**
@@ -190,6 +244,8 @@ function load_tick(float $others): void
     } elseif ($jobs && !empty($g['s']['stopped'])) { load_signal(array_keys($jobs), false); $g['s'] = []; }
     else $g['s'] = [];
     $g['at'] = $now;
+    if ($jobs) $g['kinds'] = array_values(array_unique(array_merge($g['kinds'] ?? [], array_column($jobs, 'kind'))));   // for the load log
+    if ($jobs) $g['allow'] = $allow;
     if ($now - $g['noted'] >= 5) {
         $g['noted'] = $now;
         $kinds = array_values(array_unique(array_column($jobs, 'kind')));

@@ -140,17 +140,19 @@ For phones Claude had drawn three ways to get around and recommended the tab bar
 
 A test caught the best mistake of this version: with live clips switched on halfway a stream, perfectly normal chat looked like an explosion, because the recorder didn't know yet what normal was. It now listens for three minutes first.
 
-## In numbers (at 2.4.0)
+Landon tested 2.4 over the holidays, and on New Year's Day he missed one line of his own: "hahahhaa", typed at 17:23:47, there in someone else's chat log and not in his. One laugh led to a flaw as old as the recorder itself. Since the first version a fresh run takes over about every minute, and it said "ready" as soon as it had asked to enter the chat room, not once it was in. In a test with a slow chat room, 72 of 403 messages fell into that crack; after the fix in 2.4.1, none. The same round turned up a way gap repair could fail without saying why: it did not know the newer format in which Twitch now also stores VODs.
+
+## In numbers (at 2.4.1)
 
 | | |
 |---|---|
-| From first question to 2.4.0 | about a month (first public release 22 November, 2.4.0 on 22 December) |
-| Releases | 31 (1.0.0 … 1.8.6, 2.0.0 … 2.4.0) |
-| Commits | about 90 |
+| From first question to 2.4.1 | about six weeks (first public release 22 November, 2.4.1 on 2 January) |
+| Releases | 32 (1.0.0 … 1.8.6, 2.0.0 … 2.4.1) |
+| Commits | about 95 |
 | Code | about 20,500 lines: PHP ~15,100 (including the dashboard and the tests), player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~2,100 (PC tools) |
 | Documentation | about 38,000 words: 21 guides, 8 decision records, the changelog and this story |
-| Automated checks | 377 unit checks, 81 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3 to 8.6 with every commit, plus static analysis and a weekly check of the real services |
+| Automated checks | 423 unit checks, 82 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3 to 8.6 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
-| Conversation | one long working session of about 290 turns between Landon and Claude |
+| Conversation | one long working session of about 300 turns between Landon and Claude |
 
 This table is updated with every release.

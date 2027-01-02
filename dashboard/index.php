@@ -26,7 +26,7 @@ foreach ([
 ] as $k => $v) {
     if (!defined($k)) define($k, $v);
 }
-const DASHBOARD_VERSION = '2.4.0';
+const DASHBOARD_VERSION = '2.4.1';
 
 /** Before the first cron run: the cron line to add and what the web server already has. No secrets in it. */
 function first_setup_page(): void
@@ -291,7 +291,7 @@ function login_page(string $error = '', int $code = 200): void
 }
 
 if (!$authed) {
-    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'guide', 'chimg', 'facecam', 'search', 'bookmarks', 'aiextra']));
+    $isPage = !array_intersect_key($_GET, array_flip(['api', 'io', 'loadlog', 'file', 'play', 'delete', 'streamers', 'log', 'moments', 'upload', 'scan', 'scanapi', 'lib', 'logout', 'keyfile', 'aisummary', 'footage', 'platformtest', 'lookup', 'guide', 'chimg', 'facecam', 'search', 'bookmarks', 'aiextra']));
     if (isset($_GET['api']) || isset($_GET['io'])) { // the open dashboard noticed it's logged out: reload shows the login form
         http_response_code(401);
         header('Content-Type: application/json');
@@ -752,7 +752,7 @@ function ai_status(float $spent): array
 {
     if (!function_exists('summary_settings')) return ['available' => false];
     $models = [];
-    foreach (SUMMARY_MODELS as $id => $m) $models[] = ['id' => $id, 'name' => $m['name']];
+    foreach (SUMMARY_MODELS as $id => $m) if (empty($m['next'])) $models[] = ['id' => $id, 'name' => $m['name']];
     $digests = [];
     foreach (array_reverse(glob(REC_DIR . '/recordings/.digests/*.md') ?: []) as $f) $digests[] = ['week' => basename($f, '.md'), 'made' => filemtime($f)];
     return ['available' => true, 'digest_latest' => $digests ? digest_card(REC_DIR . '/recordings/.digests', $digests[0]['week']) : null, 'settings' => summary_settings(REC_DIR), 'key' => summary_key_status(REC_DIR),
@@ -1327,6 +1327,17 @@ if (isset($_GET['log'])) {
     exit;
 }
 
+// ---------------------------------------------------------------- load log (one line a minute: average, highest, what ran)
+if (isset($_GET['loadlog'])) {
+    $f = REC_DIR . '/recordings/.load_log.csv';
+    if (!is_file($f)) not_found();
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="load-log.csv"');
+    while (ob_get_level()) ob_end_clean();
+    readfile($f);
+    exit;
+}
+
 // ---------------------------------------------------------------- IO history (graph)
 if (isset($_GET['io'])) {
     header('Content-Type: application/json; charset=utf-8');
@@ -1334,7 +1345,7 @@ if (isset($_GET['io'])) {
     $rows = [];
     foreach ($h as $t => $v) $rows[] = [(int)$t, (int)$v[2], (int)$v[3], (int)$v[4]]; // minute, convert, record, other (bytes)
     usort($rows, function ($a, $b) { return $a[0] <=> $b[0]; });
-    echo json_encode(['now' => time(), 'limit_mb' => function_exists('load_limit') ? (load_limit(REC_DIR) ?: IO_LIMIT_MB) : IO_LIMIT_MB, 'rows' => $rows]);
+    echo json_encode(['log' => function_exists('load_log_summary') ? load_log_summary(REC_DIR . '/recordings/.load_log.csv', time() - 86400) : null, 'now' => time(), 'limit_mb' => function_exists('load_limit') ? (load_limit(REC_DIR) ?: IO_LIMIT_MB) : IO_LIMIT_MB, 'rows' => $rows]);
     exit;
 }
 
@@ -2235,6 +2246,7 @@ ob_start('with_nonce'); // every <script> of the page below gets this load's non
   .card-head h2 { margin: 0; font-size: 16px; }
   .acts { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
   .loghead { display: flex; align-items: baseline; gap: 10px; }
+  .io-log { padding: 0 16px 8px; }
   .card.moments { margin-top: 18px; }
   .mbody { padding: 12px 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .mhelp { margin: 0; color: var(--muted); font-size: 13px; }
@@ -2972,6 +2984,11 @@ header .mainnav { flex: 0 1 auto; justify-content: flex-end; align-items: center
     const peak = bins.reduce((m, b) => Math.max(m, b.total), 0);
     legend.append(el('span', 'io-now', (last ? 'latest ' + mbs(last.total) + ' MB/s · ' : '') + 'peak ' + mbs(peak) + ' MB/s'));
     card.append(legend);
+    const lg = ioData.log;
+    if (lg && lg.minutes) {
+      const p = el('div', 'rec-sub io-log', 'Highest in the last 24 h: ' + lg.peak.toFixed(1) + ' MB/s at ' + hm(lg.peak_at) + (lim > 0 ? ' · over the limit in ' + lg.over + ' of ' + lg.minutes + ' minutes' : '') + ' · ');
+      const dl = el('a', null, 'Load log'); dl.href = '?loadlog=1'; dl.title = 'One line a minute for the last two weeks: average, highest 5 seconds, and what was running'; p.append(dl); card.append(p);
+    }
 
     if (ioTable) {
       const wrap = el('div', 'io-table'); const t = el('table');

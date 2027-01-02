@@ -156,6 +156,9 @@ function ai_after_summary(string $dir): void
     $set = summary_settings(dirname(RECORDINGS_DIR));
     $x = ai_read("$dir/ai_extras.json");
     if (!empty($set['thumbnail']) && isset($x['thumbnail'])) ai_make_thumbnail($dir, (float)$x['thumbnail']['t'], (string)$x['thumbnail']['text']);
+    // The upload waits for the summary, but not for ever: a video that went ahead gets its thumbnail now.
+    $yt = (array)(ai_read("$dir/meta.json")['youtube'] ?? []);
+    if (!empty($yt['id']) && empty($yt['thumbnail']) && !empty($yt['account']) && time() - (int)strtotime((string)($yt['uploaded'] ?? '')) < 3 * 86400) ai_after_upload($dir, (string)$yt['id'], (string)$yt['account']);
     if (function_exists('auto_shorts')) auto_shorts($dir);
 }
 
@@ -178,15 +181,17 @@ function ai_chapters_text(string $dir, float $length): string
 
 /**
  * Should the YouTube upload of this recording wait for its AI summary (for the chapters and the thumbnail)?
- * $since: when the upload first waited for it; the wait ends after AI_HOLD_UPLOAD_SECONDS.
+ * $since: when the upload first waited for it. The wait ends AI_HOLD_UPLOAD_SECONDS after the summary was sent to
+ * Claude: time it spent waiting here for another job doesn't count, up to three times as long in all.
  */
 function ai_holds_upload(string $dir, int $since): bool
 {
     if (!function_exists('summary_load')) return false;
     $set = summary_settings(dirname(RECORDINGS_DIR));
     if (empty($set['chapters']) && empty($set['thumbnail'])) return false;
-    if (!in_array(summary_load($dir)['state'] ?? '', SUMMARY_ACTIVE, true)) return false;
-    return time() - $since < AI_HOLD_UPLOAD_SECONDS;
+    $s = summary_load($dir);
+    if (!in_array($s['state'] ?? '', SUMMARY_ACTIVE, true) || time() - $since >= 3 * AI_HOLD_UPLOAD_SECONDS) return false;
+    return ($s['state'] ?? '') !== 'submitted' || time() - max($since, (int)($s['submitted'] ?? 0)) < AI_HOLD_UPLOAD_SECONDS;
 }
 
 // ---- thumbnail

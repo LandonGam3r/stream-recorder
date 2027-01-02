@@ -137,6 +137,21 @@
     }
     return out;
   }
+  /* A raid, gift or title change that one of your rules also found, and a message that several rules found, are one line:
+     the rules' labels go in front of it. */
+  function mergeMoments(list) {
+    const plain = s => String(s || '').split('[link]')[0].replace(/…$/, '').trim().toLowerCase();
+    const out = list.filter(e => e.kind !== 'moment'), own = out.filter(e => ['raid', 'gift', 'title'].includes(e.kind));
+    const put = (e, rule) => { e.rules = e.rules || []; if (rule && !e.rules.includes(rule)) e.rules.push(rule); };
+    for (const m of list) {
+      if (m.kind !== 'moment') continue;
+      const d = plain(m.detail);
+      const same = d && (own.find(e => Math.abs(e.t - m.t) <= 2 && plain(e.text || e.label).includes(d)) || out.find(e => e.kind === 'moment' && Math.abs(e.t - m.t) <= 1 && plain(e.detail) === d));
+      if (same) { same.text = same.text || same.label; put(same, m.rule); } else { const e = Object.assign({}, m); put(e, m.rule); out.push(e); }
+    }
+    for (const e of out) if (e.rules) e.label = e.rules.join(', ') + (e.kind === 'moment' ? (e.detail ? ' - ' + e.detail : '') : ' - ' + e.text);
+    return out;
+  }
   function buildEvents() {
     const ev = [];
     (meta.changes || []).forEach((c, i) => { if (i || c.video) ev.push({ t: +c.video || 0, kind: 'title', label: (c.title || '') + (c.game ? ' (' + c.game + ')' : '') }); });
@@ -145,7 +160,7 @@
       if (/\braid/i.test(m.text)) ev.push({ t: m.t, kind: 'raid', label: m.text });
       else { const g = /\bgift(?:ing|ed)?\s+(\d+)\b/i.exec(m.text); if (g && +g[1] >= 5) ev.push({ t: m.t, kind: 'gift', label: m.text }); }
     });
-    (meta.moments || []).forEach(m => { if (Array.isArray(m) && isFinite(m[0])) ev.push({ t: +m[0], kind: 'moment', label: String(m[1] || '') + (m[2] ? ' - ' + String(m[2]) : '') }); });
+    (meta.moments || []).forEach(m => { if (Array.isArray(m) && isFinite(m[0])) ev.push({ t: +m[0], kind: 'moment', rule: String(m[1] || ''), detail: String(m[2] || ''), label: '' }); });
     if (viewers.length) { const top = viewers.reduce((a, b) => b[1] > a[1] ? b : a); if (top[1] > 0) ev.push({ t: top[0], kind: 'peak', label: top[1].toLocaleString() + ' viewers' }); }
     if (chat.length > 50) {
       const per = new Map();
@@ -156,7 +171,7 @@
     }
     (S.bookmarks || []).forEach(b => ev.push({ t: +b.t || 0, kind: 'bookmark', label: b.note || 'Bookmark' }));
     checkins.forEach(c => { if (c && c.text) ev.push({ t: +c.t || 0, kind: 'checkin', label: String(c.text) }); });
-    return ev.sort((a, b) => a.t - b.t);
+    return mergeMoments(ev).sort((a, b) => a.t - b.t);
   }
 
   // ---- text with search marks and emotes (always as text nodes, never HTML)

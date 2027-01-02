@@ -64,6 +64,7 @@ One row that adapts to what's going on:
 - **What it shows:** how much the account's processes read and write per second, split into recording, converting and other (your website, other tools), over 1 h, 6 h or 24 h.
 - **The dashed line** is your host's limit (Settings > Recording, or `IO_LIMIT_MB` in the dashboard config).
 - **Details:** hover for exact numbers, or switch to *Table*.
+- **Load log** (from 2.4.1): the line above the graph gives the highest 5 seconds of the last day and how many minutes went over your limit. The link downloads a file with one line a minute for about two weeks: average, highest, what recording, jobs and the rest used at that moment, which job ran and how long it was held back. Useful to find out what caused a spike.
 - **Accuracy:** measured every 5 seconds from Linux's per-process disk counters. Very short processes (single web requests) can be missed, so your host's own statistics may show a little more.
 
 ## Alerts

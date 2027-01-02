@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli' || isset($_SERVER['REQUEST_METHOD'])) {
 // ============================ SETTINGS ============================
 // Your settings go in config.php next to this file (copy config.example.php - every setting is
 // explained there). Anything config.php doesn't set uses the default below.
-const RECORDER_VERSION = '2.4.0'; // the dashboard compares this with its own version and with the latest release
+const RECORDER_VERSION = '2.4.1'; // the dashboard compares this with its own version and with the latest release
 const RECORDINGS_DIR = __DIR__ . '/recordings';
 const SECRET_DIR     = __DIR__ . '/secret';
 if (is_file(__DIR__ . '/config.php')) require __DIR__ . '/config.php';
@@ -289,7 +289,14 @@ if (!flock($lock, LOCK_EX | LOCK_NB)) {
         exit(0);
     }
     if (RECORD_CHAT) {
+        // Only ready once the chat room really sends to us: the other run stops within a second of hearing "ready",
+        // and whatever is said before we are in would be in neither run's chat.
         $chat = chat_connect($channel);
+        if (!chat_join($chat, $chatBuffer, 8) && $chat === null) {
+            $chat = chat_connect($channel);
+            chat_join($chat, $chatBuffer, 8);
+        }
+        if ($chat && empty($chat['joined'])) logmsg('Chat: no confirmation from the chat room within 8 s - taking over anyway');
     }
 
     touch($handoverFile); // tell the running one we're ready
@@ -869,16 +876,24 @@ while (true) {
     $wait = max(0.05, $nextPoll - microtime(true));
     if ($chat) {
         $new = [];
-        chat_collect($chat, $new, $wait);
+        if (!empty($chat['moving'])) {   // Twitch is about to close this connection: get into the room on a new one first
+            $next = chat_connect($channel);
+            if (chat_join($next, $new, 5)) { chat_collect($chat, $new, 0.05); if ($chat) @fclose($chat['sock']); $chat = $next; logmsg('Chat: moved to a new connection (Twitch asked for it)'); }
+            elseif ($next) @fclose($next['sock']);
+            if ($chat) unset($chat['moving']);
+        }
+        if ($chat) chat_collect($chat, $new, $wait);
         if ($new && empty($state['capped'])) {
             $liveFeed($new);
             $state['chat_lines'] += write_chat($chatFile, $new, $state);
         }
+        if (!$chat && time() - $lastChatTry >= 5) $lastChatTry = 0;   // lost: back in right away, then every 30 s
     } else {
         if (RECORD_CHAT && $chatSupported && time() - $lastChatTry >= 30) {
             $lastChatTry = time();
             $chat = chat_connect($channel);
-        }
+            if ($chat) logmsg('Chat: connected again');
+        } else
         usleep((int)($wait * 1e6));
     }
 }
@@ -1744,6 +1759,17 @@ function ws_send(array $chat, string $text, int $opcode = 0x1): void
     }
 }
 
+/**
+ * Waits until the chat room confirms that we are in it (at most $seconds), keeping what is said meanwhile.
+ * False when it didn't come, or the connection was lost ($chat is null then). YouTube's chat is polled: nothing to wait for.
+ */
+function chat_join(?array &$chat, array &$out, float $seconds): bool
+{
+    $until = microtime(true) + $seconds;
+    while ($chat && ($chat['proto'] ?? '') !== 'ytpoll' && empty($chat['joined']) && microtime(true) < $until) chat_collect($chat, $out, 0.25);
+    return $chat !== null && (($chat['proto'] ?? '') === 'ytpoll' || !empty($chat['joined']));
+}
+
 /** Waits up to $timeout s for chat, appends parsed messages to $out. Sets $chat = null on disconnect. */
 function chat_collect(?array &$chat, array &$out, float $timeout): void
 {
@@ -1760,12 +1786,7 @@ function chat_collect(?array &$chat, array &$out, float $timeout): void
         if ($data === false || $data === '') break;
         $chat['raw'] .= $data;
     }
-    if (feof($chat['sock'])) {
-        logmsg('Chat disconnected (will retry)');
-        @fclose($chat['sock']);
-        $chat = null;
-        return;
-    }
+    $closed = feof($chat['sock']);   // what came in before it closed is still read below
 
     // Decode WebSocket frames.
     while (strlen($chat['raw']) >= 2) {
@@ -1806,10 +1827,17 @@ function chat_collect(?array &$chat, array &$out, float $timeout): void
                     ws_send($chat, 'PONG' . substr($line, 4));
                     continue;
                 }
+                if (preg_match('/^(?:@\S+ )?:\S+ (?:ROOMSTATE|366) /', $line)) $chat['joined'] = true;   // in the room: messages come from now on
+                elseif (preg_match('/^(?:@\S+ )?:\S+ RECONNECT\b/', $line)) $chat['moving'] = true;
                 $msg = format_chat_line($line);
                 if ($msg !== null) $out[] = $msg;
             }
         }
+    }
+    if ($closed) {
+        logmsg('Chat disconnected (will retry)');
+        @fclose($chat['sock']);
+        $chat = null;
     }
 }
 
@@ -3386,15 +3414,20 @@ function io_sampler_main(): void
     $end = time() + 54;
     load_release();                          // a job still held by a sampler that was killed
     register_shutdown_function('load_release');
+    $samples = [];                           // for the load log: this minute's measurements
     $recent = [];                            // MB/s of recordings and website, the last 15 seconds
     while (true) {
         $add = io_sample();
         if ($add !== null) $recent = array_slice(array_merge($recent, [($add['record'] + $add['other']) / 1048576 / max(1, $add['dt'])]), -3);
+        if ($add !== null) $samples[] = $add;
         $others = $recent ? array_sum($recent) / count($recent) : 0.0;
         for ($i = 0; $i < IO_SAMPLE_INTERVAL; $i++) { load_tick($others); sleep(1); }
         if (time() + IO_SAMPLE_INTERVAL > $end) break;
     }
     load_release();
+    $base = dirname(RECORDINGS_DIR);
+    $line = load_log_line(time(), $samples, load_limit($base), load_budget($base), $GLOBALS['load'] ?? []);
+    if ($line !== null) load_log_add(RECORDINGS_DIR . '/.load_log.csv', $line);
     flock($lk, LOCK_UN);
 }
 

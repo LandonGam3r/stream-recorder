@@ -159,8 +159,13 @@ function moments_scan(string $dir, array $rules, string $channel): array
 
     $moments = [];
     $labels = [];
+    $have = [];   // two rules with the same label that find the same message: one moment
     foreach ($rules as $r) {
-        foreach ($found[(string)$r['id']] ?? [] as $f) $moments[] = $f;
+        foreach ($found[(string)$r['id']] ?? [] as $f) {
+            $k = round($f[0]) . '|' . $f[1] . '|' . $f[2];
+            if (!isset($have[$k])) $moments[] = $f;
+            $have[$k] = true;
+        }
         if (!empty($found[(string)$r['id']]) && !empty($r['title']) && !in_array($r['label'], $labels, true)) $labels[] = (string)$r['label'];
     }
     usort($moments, function ($a, $b) { return $a[0] <=> $b[0]; });
