@@ -196,7 +196,8 @@ function process_summaries(): void
             if (empty($meta['stream_ended']) && time() - (int)@filemtime("$dir/meta.json") < 3600) { summary_note($dir, 'waits until the stream has ended'); continue; }
             if (isset($convertQ[$dir])) { summary_note($dir, 'waits for the MP4 conversion'); continue; }
             if (function_exists('scan_holds_upload') && scan_holds_upload($dir)) { summary_note($dir, 'waits for the PC scan (or Skip)'); continue; }
-            if ($state === 'queued' && $set['pictures'] && function_exists('load_busy') && ($b = load_busy()) !== null) { summary_note($dir, "waits for another job ($b) to finish"); continue; }
+            // The pictures take about a minute and read little: they don't wait for a conversion or sound job of an hour or
+            // more (the disk budget holds them back together), or the upload would go ahead without the summary.
             if ($state === 'queued' && $set['pictures'] && summary_start_frames($dir, $meta)) continue;
             if ($state === 'pictures' && !summary_frames_done($dir)) continue;
             if ($sentOne) continue; // one upload of material per run

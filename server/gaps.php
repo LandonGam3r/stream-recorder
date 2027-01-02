@@ -216,7 +216,7 @@ function gaps_work(string $dir, array $g, float $deadline): void
         if (isset($h['done'])) continue;
         if (microtime(true) > $deadline) { gaps_save($dir, $g); return; }
         $range = gaps_vod_range($h, (int)$g['vod']['start'], $vodLen);
-        if (!$range) { $h['done'] = 'not in the VOD'; continue; }
+        if (!$range) { $h['done'] = $h['to'] - $g['vod']['start'] < 1 ? 'can\'t be filled: Twitch\'s VOD starts after it, so nobody has these seconds' : 'not in the VOD'; continue; }
         [$a, $b] = $range;
         if ($a > $h['from'] - $g['vod']['start']) $h['from'] = $g['vod']['start'] + $a; // starts at the VOD's first second
         $need = array_values(array_filter($segs, function ($s) use ($a, $b) { return $s['to'] > $a && $s['from'] < $b; }));

@@ -133,3 +133,6 @@ put("$d/ai_summary.json", json_encode(['state' => 'submitted', 'submitted' => ti
 check(!ai_holds_upload($d, time() - 7400), 'sent over 2 hours ago: no longer');
 put("$d/ai_summary.json", json_encode(['state' => 'queued']));
 check(!ai_holds_upload($d, time() - 21700), 'never longer than 6 hours');
+
+// A missed start that lies before the VOD too (18:08:51 - 18:08:57, VOD from 18:08:57): nothing to take from it.
+same(gaps_vod_range(['from' => 1000.0, 'to' => 1006.2], 1006, 3600.0), null, 'the VOD starts when the hole ends: nothing to fill');

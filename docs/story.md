@@ -140,7 +140,7 @@ For phones Claude had drawn three ways to get around and recommended the tab bar
 
 A test caught the best mistake of this version: with live clips switched on halfway a stream, perfectly normal chat looked like an explosion, because the recorder didn't know yet what normal was. It now listens for three minutes first.
 
-Landon tested 2.4 over the holidays, and on New Year's Day he missed one line of his own: "hahahhaa", typed at 17:23:47, there in someone else's chat log and not in his. One laugh led to a flaw as old as the recorder itself. Since the first version a fresh run takes over about every minute, and it said "ready" as soon as it had asked to enter the chat room, not once it was in. In a test with a slow chat room, 72 of 403 messages fell into that crack; after the fix in 2.4.1, none. The same round turned up a way gap repair could fail without saying why: it did not know the newer format in which Twitch now also stores VODs.
+Landon tested 2.4 over the holidays, and on New Year's Day he missed one line of his own: "hahahhaa", typed at 17:23:47, there in someone else's chat log and not in his. It was the only chat message missing out of 2,161. That one laugh led to a flaw as old as the recorder itself. Since the first version a fresh run takes over about every minute, and it said "ready" as soon as it had asked to enter the chat room, not once it was in. In a test with a slow chat room, 72 of 403 messages fell into that crack; after the fix in 2.4.1, none. The same round turned up a way gap repair could fail without saying why: it did not know the newer format in which Twitch now also stores VODs.
 
 ## In numbers (at 2.4.1)
 
