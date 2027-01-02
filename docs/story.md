@@ -151,7 +151,7 @@ Landon tested 2.4 over the holidays, and on New Year's Day he missed one line of
 | Commits | about 95 |
 | Code | about 20,500 lines: PHP ~15,100 (including the dashboard and the tests), player and scan pages ~3,300 (HTML, CSS, JavaScript), Python ~2,100 (PC tools) |
 | Documentation | about 38,000 words: 21 guides, 8 decision records, the changelog and this story |
-| Automated checks | 423 unit checks, 82 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3 to 8.6 with every commit, plus static analysis and a weekly check of the real services |
+| Automated checks | 424 unit checks, 82 HTTP checks and 38 upgrade checks (from 2.1's and 2.2's data), on PHP 8.3 to 8.6 with every commit, plus static analysis and a weekly check of the real services |
 | Platforms | Twitch, Kick, YouTube Live |
 | Conversation | one long working session of about 300 turns between Landon and Claude |
 
